@@ -247,6 +247,11 @@
       statusBadge.style.display = 'inline-flex';
     }
 
+    function clearBadge() {
+      statusBadge.textContent = '';
+      statusBadge.style.display = 'none';
+    }
+
     function addLogRow(row, material, status) {
       const tr = document.createElement('tr');
       const s  = (status || '').toLowerCase();
@@ -306,8 +311,9 @@
       }
     }
 
-    function resetValidation() {
+    function resetValidation(options = {}) {
       isMM02Validated = false;
+      if (!isJobRunning && options.clearBadge !== false) setBadge('Validate First', 'pending');
       updateStartBtnState();
     }
 
@@ -362,12 +368,14 @@
       if (!configFileInput.files[0] || !charFileInput.files[0]) {
         errorList.innerHTML = '<li>กรุณาเลือกไฟล์ Excel ทั้งสองไฟล์ให้ครบถ้วนก่อนกด Validate</li>';
         uploadErrors.style.display = 'block';
-        resetValidation();
+        setBadge('Validate ไม่ผ่าน', 'error');
+        resetValidation({ clearBadge: false });
         return;
       }
 
       validateBtn.disabled = true;
       validateBtn.textContent = 'กำลัง Validate...';
+      setBadge('กำลัง Validate...', 'connecting');
 
       const formData = new FormData(document.getElementById('mm02-form'));
       try {
@@ -382,15 +390,18 @@
           uploadErrors.style.display = 'none';
           isMM02Validated = true;
           updateStartBtnState();
+          setBadge('พร้อม Run', 'ready');
         } else {
           errorList.innerHTML = (data.errors || []).map(e => `<li>${e}</li>`).join('');
           uploadErrors.style.display = 'block';
-          resetValidation();
+          setBadge('Validate ไม่ผ่าน', 'error');
+          resetValidation({ clearBadge: false });
         }
       } catch (err) {
         busyNotice.textContent   = '⚠️ Network error: ' + err.message;
         busyNotice.style.display = 'block';
-        resetValidation();
+        setBadge('Validate ไม่ผ่าน', 'error');
+        resetValidation({ clearBadge: false });
       } finally {
         validateBtn.disabled    = false;
         validateBtn.textContent = 'Validate';
@@ -398,6 +409,7 @@
     });
 
     /* Initial state on page load */
+    setBadge('Validate First', 'pending');
     updateStartBtnState();
 
     /* ── Start MM02 ── */

@@ -412,6 +412,8 @@ button.danger:hover {
 }
 
 .mm02-badge--connecting { background: #f0f4ff; color: #4a5fb5; border-color: #b0bce0; }
+.mm02-badge--pending    { background: #f5f8fb; color: #526779; border-color: #cfdbe4; }
+.mm02-badge--ready      { background: var(--success-bg); color: var(--success-text); border-color: #9dd9bd; }
 .mm02-badge--running    { background: #e6f7f4; color: var(--primary-dark); border-color: #9dd4cc;
                            animation: pulse-badge 1.6s ease-in-out infinite; }
 .mm02-badge--stopping   { background: #fff8e6; color: #8a5a10; border-color: #e2c47a; }
