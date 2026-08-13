@@ -1,0 +1,20 @@
+{
+	"folders": [
+		{
+			"path": "../../../development/logistics-system"
+		},
+		{
+			"path": "../../../development/sharepoint_serivce"
+		},
+		{
+			"path": "../../../development/purchase_system"
+		},
+		{
+			"path": "../../../development/juristic-management-system"
+		},
+		{
+			"path": "../../../development/project-list"
+		}
+	],
+	"settings": {}
+}
