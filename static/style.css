@@ -188,7 +188,27 @@ a {
 }
 
 .mm02-grid {
-  grid-template-columns: 0.9fr 0.55fr 1fr 1fr;
+  grid-template-columns: 0.9fr 1fr 1fr 0.55fr;
+}
+
+.mm02-grid > label:nth-child(1) {
+  order: 1;
+}
+
+.mm02-grid > label:nth-child(3) {
+  order: 2;
+}
+
+.mm02-grid > label:nth-child(4) {
+  order: 3;
+}
+
+.mm02-grid > label:nth-child(2) {
+  order: 4;
+}
+
+.mm02-grid > .form-actions {
+  order: 5;
 }
 
 label span {
