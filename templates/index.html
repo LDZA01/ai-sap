@@ -313,7 +313,7 @@
 
     function resetValidation(options = {}) {
       isMM02Validated = false;
-      if (!isJobRunning && options.clearBadge !== false) setBadge('Validate First', 'pending');
+      if (!isJobRunning && options.clearBadge !== false) setBadge('Validate ก่อนรัน', 'pending');
       updateStartBtnState();
     }
 
@@ -409,7 +409,7 @@
     });
 
     /* Initial state on page load */
-    setBadge('Validate First', 'pending');
+    setBadge('Validate ก่อนรัน', 'pending');
     updateStartBtnState();
 
     /* ── Start MM02 ── */
