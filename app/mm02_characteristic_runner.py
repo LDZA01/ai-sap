@@ -23,6 +23,8 @@ FIELD_IDS = {
 class MaterialNotFoundError(RuntimeError):
     pass
 
+class ViewClassificationNotFoundError(RuntimeError):
+    pass
 
 class Mm02CharacteristicRunner:
     def __init__(self, sap: SapGuiClient, screenshot_dir: Path, log):
@@ -65,8 +67,10 @@ class Mm02CharacteristicRunner:
             self._set_vendor_value(item.value)
         elif format_name == "country_region":
             self._set_country_region_value(item.value)
-        else:
+        elif format_name == "paper":
             self._set_characteristic_value("Y/N PNP Raw Paper", item.value)
+        elif format_name == "melamine_color":
+            self._set_text_characteristic("Melamine Top / Main Color", item.value)
         self.sap.dismiss_scripting_warning()
         self._stage(item, "save")
         session.findById("wnd[0]/tbar[0]/btn[11]").Press()
@@ -93,7 +97,10 @@ class Mm02CharacteristicRunner:
                     self.log.info("Selected MM02 Classification view at visible row %s: %s", row, text)
                     return
 
-        raise RuntimeError("Cannot find View Classification in MM02 view selection")
+        #raise RuntimeError("Cannot find View Classification in MM02 view selection")
+        raise ViewClassificationNotFoundError(
+            "View Classification not found"
+        )
 
     def _select_view_row(self, table, absolute_row: int, visible_row: int) -> None:
         text_id = f"{FIELD_IDS['view_table']}/{FIELD_IDS['view_text'].format(row=visible_row)}"

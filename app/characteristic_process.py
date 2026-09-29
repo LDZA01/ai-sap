@@ -9,7 +9,7 @@ from typing import Callable
 from openpyxl import load_workbook
 
 from app.characteristic_reader import CharacteristicStatusWriter, load_characteristics
-from app.mm02_characteristic_runner import MaterialNotFoundError, Mm02CharacteristicRunner
+from app.mm02_characteristic_runner import MaterialNotFoundError, Mm02CharacteristicRunner, ViewClassificationNotFoundError
 from app.models import AppConfig, EmailConfig, RunResult, RuntimeConfig, SapConfig
 from app.runner import setup_logger
 from app.sap_gui import SapGuiClient
@@ -167,6 +167,34 @@ def run_characteristic_process(
                     runner.reset_to_mm02()
                 except Exception as reset_exc:
                     logger.warning("Could not reset MM02 after Not Found row %s: %s", item.row_number, reset_exc)
+                _notify(progress_callback, {
+                    "type": "progress",
+                    "row": item.row_number,
+                    "material": item.material,
+                    "status": item.error,
+                    "success": success_count,
+                    "error": error_count,
+                    "skipped": skipped_count,
+                })
+                continue
+            except ViewClassificationNotFoundError as exc:
+                item.error = "Skipped - View Classification not found"
+                skipped_count += 1
+                logger.warning(
+                    "Row %s skipped: %s",
+                    item.row_number,
+                    exc,
+                )
+
+                try:
+                    runner.reset_to_mm02()
+                except Exception as reset_exc:
+                    logger.warning(
+                        "Could not reset MM02 after skipped row %s: %s",
+                        item.row_number,
+                        reset_exc,
+                    )
+
                 _notify(progress_callback, {
                     "type": "progress",
                     "row": item.row_number,
