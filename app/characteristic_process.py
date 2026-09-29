@@ -9,7 +9,11 @@ from typing import Callable
 from openpyxl import load_workbook
 
 from app.characteristic_reader import CharacteristicStatusWriter, load_characteristics
-from app.mm02_characteristic_runner import MaterialNotFoundError, Mm02CharacteristicRunner
+from app.mm02_characteristic_runner import (
+    ClassificationViewError,
+    MaterialNotFoundError,
+    Mm02CharacteristicRunner,
+)
 from app.models import AppConfig, EmailConfig, RunResult, RuntimeConfig, SapConfig
 from app.runner import setup_logger
 from app.sap_gui import SapGuiClient
@@ -167,6 +171,44 @@ def run_characteristic_process(
                     runner.reset_to_mm02()
                 except Exception as reset_exc:
                     logger.warning("Could not reset MM02 after Not Found row %s: %s", item.row_number, reset_exc)
+                _notify(progress_callback, {
+                    "type": "progress",
+                    "row": item.row_number,
+                    "material": item.material,
+                    "status": item.error,
+                    "success": success_count,
+                    "error": error_count,
+                    "skipped": skipped_count,
+                })
+                continue
+            except ClassificationViewError as exc:
+                item.error = str(exc)
+                error_count += 1
+                logger.exception(
+                    "Row %s failed while selecting View Classification",
+                    item.row_number,
+                )
+                if config.runtime.screenshot_on_error:
+                    screenshot_path = log_dir / f"mm02_error_row_{item.row_number}_{datetime.now().strftime('%H%M%S')}.bmp"
+                    sap.screenshot(screenshot_path)
+                try:
+                    runner.reset_to_mm02()
+                except Exception as reset_exc:
+                    logger.warning(
+                        "Could not reset MM02 after Classification view error on row %s: %s",
+                        item.row_number,
+                        reset_exc,
+                    )
+                    _notify(progress_callback, {
+                        "type": "progress",
+                        "row": item.row_number,
+                        "material": item.material,
+                        "status": item.error,
+                        "success": success_count,
+                        "error": error_count,
+                        "skipped": skipped_count,
+                    })
+                    break
                 _notify(progress_callback, {
                     "type": "progress",
                     "row": item.row_number,

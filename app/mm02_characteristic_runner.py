@@ -24,6 +24,10 @@ class MaterialNotFoundError(RuntimeError):
     pass
 
 
+class ClassificationViewError(RuntimeError):
+    pass
+
+
 class Mm02CharacteristicRunner:
     def __init__(self, sap: SapGuiClient, screenshot_dir: Path, log):
         self.sap = sap
@@ -51,7 +55,12 @@ class Mm02CharacteristicRunner:
             raise RuntimeError(status.message or status.result or "SAP returned an error after material entry")
 
         self._stage(item, "select_classification_view")
-        self._select_classification_view()
+        try:
+            self._select_classification_view()
+        except Exception as exc:
+            raise ClassificationViewError(
+                f"View Classification selection failed: {exc}"
+            ) from exc
         self.sap.dismiss_scripting_warning()
         session.findById("wnd[1]/tbar[0]/btn[0]").Press()
         time.sleep(1)
