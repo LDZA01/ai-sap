@@ -74,6 +74,8 @@ class Mm02CharacteristicRunner:
             self._set_vendor_value(item.value)
         elif format_name == "country_region":
             self._set_country_region_value(item.value)
+        elif format_name == "melamine_color":
+            self._set_text_characteristic("Melamine Top / Main Color", item.value)
         else:
             self._set_characteristic_value("Y/N PNP Raw Paper", item.value)
         self.sap.dismiss_scripting_warning()

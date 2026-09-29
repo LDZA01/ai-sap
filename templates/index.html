@@ -71,9 +71,10 @@
             <label>
               <span>Update Format</span>
               <select class="form-select" name="format_name" id="mm02-format" required>
-                <option value="paper" {% if characteristic_format not in ["vendor", "country_region"] %}selected{% endif %}>Paper Y/N</option>
+                <option value="paper" {% if characteristic_format not in ["vendor", "country_region", "melamine_color"] %}selected{% endif %}>Paper Y/N</option>
                 <option value="vendor" {% if characteristic_format == "vendor" %}selected{% endif %}>Vendor</option>
                 <option value="country_region" {% if characteristic_format == "country_region" %}selected{% endif %}>Country/Region Key</option>
+                <option value="melamine_color" {% if characteristic_format == "melamine_color" %}selected{% endif %}>Melamine Color</option>
               </select>
             </label>
             <label>

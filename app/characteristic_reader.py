@@ -74,6 +74,7 @@ def _resolve_columns(sheet, format_name: str) -> CharacteristicColumns:
         "paper": "Paper",
         "vendor": "Vendor code",
         "country_region": "Country code",
+        "melamine_color": "Melamine Color",
     }.get(format_name, "Paper")
 
     for row in range(1, min(sheet.max_row, 10) + 1):
