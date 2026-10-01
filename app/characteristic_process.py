@@ -9,7 +9,7 @@ from typing import Callable
 from openpyxl import load_workbook
 
 from app.characteristic_reader import CharacteristicStatusWriter, load_characteristics
-from app.mm02_characteristic_runner import MaterialNotFoundError, Mm02CharacteristicRunner, ViewClassificationNotFoundError
+from app.mm02_characteristic_runner import MaterialNotFoundError, Mm02CharacteristicRunner, ViewClassificationNotFoundError, CharacteristicNotFoundError
 from app.models import AppConfig, EmailConfig, RunResult, RuntimeConfig, SapConfig
 from app.runner import setup_logger
 from app.sap_gui import SapGuiClient
@@ -205,6 +205,27 @@ def run_characteristic_process(
                     "skipped": skipped_count,
                 })
                 continue
+            except CharacteristicNotFoundError as exc:
+                item.error = "Skipped - Characteristic not found"
+                skipped_count += 1
+
+                logger.warning(
+                    "Row %s skipped: %s",
+                    item.row_number,
+                    exc,
+                )
+
+                _notify(progress_callback, {
+                    "type": "progress",
+                    "row": item.row_number,
+                    "material": item.material,
+                    "status": item.error,
+                    "success": success_count,
+                    "error": error_count,
+                    "skipped": skipped_count,
+                })
+                continue
+
             except Exception as exc:
                 item.error = str(exc)
                 error_count += 1

@@ -26,6 +26,9 @@ class MaterialNotFoundError(RuntimeError):
 class ViewClassificationNotFoundError(RuntimeError):
     pass
 
+class CharacteristicNotFoundError(RuntimeError):
+    pass
+
 class Mm02CharacteristicRunner:
     def __init__(self, sap: SapGuiClient, screenshot_dir: Path, log):
         self.sap = sap
@@ -70,7 +73,10 @@ class Mm02CharacteristicRunner:
         elif format_name == "paper":
             self._set_characteristic_value("Y/N PNP Raw Paper", item.value)
         elif format_name == "melamine_color":
-            self._set_text_characteristic("Melamine Top / Main Color", item.value)
+            self._set_text_characteristic(
+                "Melamine Top / Main Color",
+                item.value,
+            )
         self.sap.dismiss_scripting_warning()
         self._stage(item, "save")
         session.findById("wnd[0]/tbar[0]/btn[11]").Press()
@@ -245,8 +251,7 @@ class Mm02CharacteristicRunner:
             max_position = 20
 
         target = characteristic_name.strip().lower()
-        scroll_positions: list[int | None] = [19, 20, None, 0, 3, 6, 9, 12, 15, 17, 18]
-        scroll_positions.extend(range(0, max_position + 1, max(1, visible_rows - 2)))
+        scroll_positions: list[int | None] = [None, 0]
 
         candidates: list[tuple[int | None, int]] = []
         seen: set[tuple[int | None, int]] = set()
@@ -260,8 +265,28 @@ class Mm02CharacteristicRunner:
             for visible_row in range(visible_rows):
                 try:
                     row_text = self._characteristic_name_text(visible_row).strip().lower()
-                except Exception:
-                    continue
+                except Exception as exc:
+                    row_text = ""
+                    try:
+                        column_count = int(getattr(table, "ColumnCount", 4) or 4)
+                        for column in range(min(column_count, 6)):
+                            try:
+                                cell = table.GetCell(visible_row, column)
+                                cell_text = str(getattr(cell, "Text", "") or "").strip().lower()
+                                if cell_text == target:
+                                    row_text = cell_text
+                                    break
+                            except Exception:
+                                continue
+                    except Exception as fallback_exc:
+                        self.log.warning(
+                            "Could not inspect characteristic cells at scroll=%s visible_row=%s: %s",
+                            scroll_position,
+                            visible_row,
+                            fallback_exc,
+                        )
+                    if not row_text:
+                        continue
                 self.log.info(
                     "Characteristic visible row check scroll=%s row=%s text=%s",
                     scroll_position,
@@ -276,7 +301,9 @@ class Mm02CharacteristicRunner:
                     seen.add(key)
 
         if not candidates:
-            raise RuntimeError(f"Cannot find characteristic field: {characteristic_name}")
+            raise CharacteristicNotFoundError(
+                f"Cannot find characteristic field: {characteristic_name}"
+            )
 
         return candidates
 
@@ -520,47 +547,77 @@ class Mm02CharacteristicRunner:
         table = self.sap.session.findById(FIELD_IDS["characteristic_table"])
         scrollbar = table.VerticalScrollbar
         target = characteristic_name.strip().lower()
-        candidates = [
-            (18, 0),
-            (18, 1),
-            (18, 2),
-            (17, 1),
-            (17, 2),
-            (17, 3),
-            (20, 0),
-        ]
+        # candidates = [
+        #     (18, 0),
+        #     (18, 1),
+        #     (18, 2),
+        #     (17, 1),
+        #     (17, 2),
+        #     (17, 3),
+        #     (20, 0),
+        # ]
+        candidates = self._candidate_characteristic_cells(characteristic_name)
+
+        # for scroll_position, visible_row in candidates:
+        #     try:
+        #         scrollbar.Position = scroll_position
+        #         time.sleep(0.3)
+        #         name_id = f"{FIELD_IDS['characteristic_table']}/{FIELD_IDS['characteristic_name'].format(row=visible_row)}"
+        #         row_text = (self.sap.session.findById(name_id).Text or "").strip().lower()
+        #         if target != row_text:
+        #             continue
+
+        #         value_id = f"{FIELD_IDS['characteristic_table']}/{FIELD_IDS['characteristic_value'].format(row=visible_row)}"
+        #         value_cell = self.sap.session.findById(value_id)
+        #         current_value = (value_cell.Text or "").strip()
+        #         if current_value == value:
+        #             self.log.info("%s already has value %s", characteristic_name, value)
+        #             return
+
+        #         self.log.info(
+        #             "Setting %s at scroll=%s visible_row=%s",
+        #             characteristic_name,
+        #             scroll_position,
+        #             visible_row,
+        #         )
+        #         value_cell.Text = value
+        #         value_cell.SetFocus()
+        #         try:
+        #             value_cell.CaretPosition = len(value)
+        #         except Exception:
+        #             pass
+        #         self.sap.session.findById("wnd[0]").sendVKey(0)
+        #         time.sleep(0.3)
+        #         return
+        #     except Exception as exc:
+        #         if self._is_fatal_sap_error(exc):
+        #             raise
+        #         self.log.warning(
+        #             "Could not set %s at scroll=%s visible_row=%s: %s",
+        #             characteristic_name,
+        #             scroll_position,
+        #             visible_row,
+        #             exc,
+        #         )
 
         for scroll_position, visible_row in candidates:
             try:
-                scrollbar.Position = scroll_position
-                time.sleep(0.3)
-                name_id = f"{FIELD_IDS['characteristic_table']}/{FIELD_IDS['characteristic_name'].format(row=visible_row)}"
-                row_text = (self.sap.session.findById(name_id).Text or "").strip().lower()
-                if target != row_text:
-                    continue
+                if scroll_position is not None:
+                    scrollbar.Position = scroll_position
+                    time.sleep(0.3)
 
-                value_id = f"{FIELD_IDS['characteristic_table']}/{FIELD_IDS['characteristic_value'].format(row=visible_row)}"
-                value_cell = self.sap.session.findById(value_id)
-                current_value = (value_cell.Text or "").strip()
-                if current_value == value:
-                    self.log.info("%s already has value %s", characteristic_name, value)
-                    return
-
-                self.log.info(
-                    "Setting %s at scroll=%s visible_row=%s",
-                    characteristic_name,
-                    scroll_position,
-                    visible_row,
+                value_id = (
+                    f"{FIELD_IDS['characteristic_table']}/"
+                    f"{FIELD_IDS['characteristic_value'].format(row=visible_row)}"
                 )
+
+                value_cell = self.sap.session.findById(value_id)
                 value_cell.Text = value
                 value_cell.SetFocus()
-                try:
-                    value_cell.CaretPosition = len(value)
-                except Exception:
-                    pass
                 self.sap.session.findById("wnd[0]").sendVKey(0)
                 time.sleep(0.3)
                 return
+
             except Exception as exc:
                 if self._is_fatal_sap_error(exc):
                     raise
@@ -572,7 +629,9 @@ class Mm02CharacteristicRunner:
                     exc,
                 )
 
-        raise RuntimeError(f"Cannot find characteristic field: {characteristic_name}")
+        raise CharacteristicNotFoundError(
+            f"Cannot find characteristic field: {characteristic_name}"
+        )
 
     def _open_value_help(
         self,
