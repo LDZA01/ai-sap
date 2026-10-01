@@ -52,7 +52,7 @@ a:hover {
   text-decoration:underline
 }
 
-h1,h2,h3,p {
+h1,h2,h3,h4,h5,p {
   margin:0
 }
 
@@ -445,6 +445,15 @@ input[type=file]::file-selector-button {
   color:var(--muted)
 }
 
+.task-count-label {
+  display:inline-block;
+  margin-left:8px;
+  color:var(--muted);
+  font-size:12px;
+  font-weight:400;
+  white-space:nowrap
+}
+
 .count-badge {
   display:inline-flex;
   align-items:center;
@@ -458,14 +467,74 @@ input[type=file]::file-selector-button {
   margin-left:5px
 }
 
+.task-zones {
+  display:grid;
+  gap:26px
+}
+
+.task-zone {
+  min-width:0
+}
+
+.task-zone + .task-zone {
+  border-top:1px solid var(--line);
+  padding-top:22px
+}
+
+.task-zone-heading {
+  margin-bottom:12px
+}
+
+.task-zone-heading h4 {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  font-size:15px
+}
+
+.task-zone-heading h4::before {
+  content:'';
+  width:8px;
+  height:8px;
+  flex-shrink:0;
+  border-radius:50%;
+  background:#8496a3
+}
+
+.zone-running .task-zone-heading h4::before {
+  background:var(--primary)
+}
+
+.zone-queued .task-zone-heading h4::before {
+  background:var(--warning)
+}
+
+.task-zone-heading .count-badge {
+  margin-left:0
+}
+
+.task-zone-heading p {
+  color:var(--muted);
+  font-size:12px;
+  margin:3px 0 0 16px
+}
+
+.task-zone-empty {
+  color:var(--muted);
+  font-size:12px;
+  padding:10px 16px;
+  border-left:2px solid var(--line)
+}
+
 .task-list {
   display:grid;
-  grid-template-columns:repeat(2,minmax(0,1fr));
+  grid-template-columns:minmax(0,1fr);
   align-items:start;
-  gap:15px
+  gap:12px
 }
 
 .task-card {
+  min-width:0;
   border:1px solid var(--line);
   border-left:4px solid #beced8;
   border-radius:var(--radius);
@@ -481,6 +550,10 @@ input[type=file]::file-selector-button {
   border-left-color:var(--success)
 }
 
+.task-card.state-completed.has-errors {
+  border-left-color:var(--warning)
+}
+
 .task-card.state-failed,.task-card.state-interrupted {
   border-left-color:var(--error)
 }
@@ -490,7 +563,7 @@ input[type=file]::file-selector-button {
 }
 
 .task-header {
-  padding:20px 23px 16px;
+  padding:16px 20px 14px;
   display:flex;
   align-items:flex-start;
   justify-content:space-between;
@@ -499,18 +572,36 @@ input[type=file]::file-selector-button {
 }
 
 .task-heading {
-  min-width:0
+  min-width:0;
+  flex:1
+}
+
+.task-identity {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:8px;
+  margin-bottom:5px
+}
+
+.task-number {
+  padding:2px 7px;
+  border-radius:5px;
+  background:#eef3f6;
+  color:#536e80;
+  font-size:12px;
+  font-weight:600
 }
 
 .task-type {
-  font-size:11px;
+  font-size:12px;
   color:var(--primary);
   font-weight:600
 }
 
 .task-filename {
-  font-size:16px;
-  margin-top:3px;
+  font-size:17px;
+  line-height:1.5;
   overflow-wrap:anywhere
 }
 
@@ -521,6 +612,7 @@ input[type=file]::file-selector-button {
 }
 
 .task-state {
+  flex-shrink:0;
   font-size:11px;
   border-radius:25px;
   padding:5px 12px;
@@ -539,6 +631,11 @@ input[type=file]::file-selector-button {
   background:#edf8f2
 }
 
+.state-completed.has-errors .task-state {
+  color:var(--warning);
+  background:#fff7e8
+}
+
 .state-failed .task-state,.state-interrupted .task-state {
   color:var(--error);
   background:#fff0f2
@@ -550,7 +647,18 @@ input[type=file]::file-selector-button {
 }
 
 .task-body {
-  padding:18px 23px 22px
+  padding:14px 20px 18px
+}
+
+.task-overview {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:center;
+  gap:24px
+}
+
+.task-progress {
+  min-width:0
 }
 
 .progress-heading {
@@ -591,25 +699,26 @@ input[type=file]::file-selector-button {
 
 .counters {
   display:flex;
-  gap:9px;
-  margin-top:16px
+  gap:8px
 }
 
 .counter {
   display:flex;
   align-items:center;
   justify-content:space-between;
-  gap:25px;
-  min-width:110px;
+  gap:20px;
+  min-width:100px;
   border-radius:7px;
-  padding:6px 12px;
+  padding:8px 11px;
   background:#f4f8fa;
   color:#587184;
-  font-size:11px
+  font-size:12px
 }
 
 .counter strong {
-  font-size:15px
+  font-size:15px;
+  font-variant-numeric:tabular-nums;
+  overflow-wrap:anywhere
 }
 
 .counter.success {
@@ -630,13 +739,13 @@ input[type=file]::file-selector-button {
 .task-message {
   font-size:12px;
   color:var(--muted);
-  margin-top:13px;
+  margin-top:11px;
   overflow-wrap:anywhere;
   white-space:pre-wrap
 }
 
 .task-details {
-  margin-top:17px;
+  margin-top:12px;
   border:1px solid #e3eaf0;
   border-radius:8px;
   overflow:hidden
@@ -733,7 +842,7 @@ td:last-child {
   display:flex;
   gap:8px;
   flex-wrap:wrap;
-  margin-top:16px
+  margin-top:12px
 }
 
 .task-actions .delete-button {
@@ -741,7 +850,7 @@ td:last-child {
 }
 
 .task-actions:has(> *:not([hidden])) {
-  padding-top:16px;
+  padding-top:12px;
   border-top:1px solid #edf1f4
 }
 
@@ -778,7 +887,7 @@ td:last-child {
 
 .more-button {
   display:flex;
-  margin:18px auto
+  margin:16px 0 0
 }
 
 .app-footer {
@@ -1016,10 +1125,15 @@ body.modal-open {
     display:none
   }
   .task-header {
-    padding:17px
+    padding:16px;
+    flex-direction:column;
+    gap:10px
   }
   .task-body {
-    padding:16px 17px
+    padding:14px 16px 16px
+  }
+  .task-filename {
+    font-size:16px
   }
   .counters {
     gap:6px
@@ -1028,18 +1142,30 @@ body.modal-open {
     min-width:0;
     flex:1;
     padding:5px 8px;
-    gap:7px;
-    font-size:10px
+    flex-direction:column;
+    align-items:flex-start;
+    gap:1px;
+    font-size:12px
   }
   .task-state {
     padding:4px 8px;
-    font-size:10px
+    font-size:11px;
+    white-space:normal
+  }
+  .task-actions .button {
+    min-height:44px;
+    flex:1
   }
   .task-actions .delete-button {
-    margin-left:0
+    margin-left:0;
+    flex-basis:100%;
+    justify-content:flex-start
+  }
+  .task-details summary {
+    min-height:44px
   }
   .task-meta {
-    font-size:10px
+    font-size:11px
   }
 }
 
@@ -1049,12 +1175,13 @@ body.modal-open {
   }
 }
 
-.task-card.state-running,.task-card.state-stopping {
-  grid-column:1/-1
-}
-
 @media(max-width:800px) {
-  .task-list {
-    grid-template-columns:1fr
+  .task-overview {
+    grid-template-columns:minmax(0,1fr);
+    gap:13px
+  }
+  .counter {
+    flex:1;
+    min-width:0
   }
 }

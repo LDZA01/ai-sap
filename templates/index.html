@@ -76,10 +76,26 @@
           <p class="form-notice notice" role="status" hidden></p>
         </form>
       </section>
-      <div class="task-list-heading"><h3>Tasks ของ Characteristic Update <span id="mm02-count" class="count-badge">0</span></h3><span>งานใหม่เริ่มอัตโนมัติเมื่อถึงคิว</span></div>
-      <div id="mm02-cards" class="task-list"></div>
+      <div class="task-list-heading"><h3>Tasks ของ Characteristic Update <span class="task-count-label">แสดง <span id="mm02-count">0</span> งาน</span></h3><span>งานใหม่เริ่มอัตโนมัติเมื่อถึงคิว</span></div>
+      <div id="mm02-cards" class="task-zones" hidden>
+        <section class="task-zone zone-running" data-group="running" aria-labelledby="mm02-running-title">
+          <header class="task-zone-heading"><div><h4 id="mm02-running-title">กำลังทำ <span class="count-badge" data-group-count>0</span></h4><p>ติดตาม progress และหยุดงานได้จากการ์ด</p></div></header>
+          <div class="task-list"></div>
+          <p class="task-zone-empty" data-group-empty>ยังไม่มีงานกำลังทำในแท็บนี้</p>
+        </section>
+        <section class="task-zone zone-queued" data-group="queued" aria-labelledby="mm02-queued-title">
+          <header class="task-zone-heading"><div><h4 id="mm02-queued-title">อยู่ในคิว <span class="count-badge" data-group-count>0</span></h4><p>เรียงตามลำดับที่เพิ่ม · หมายเลขคิวรวมทั้ง MM02 และ BOM</p></div></header>
+          <div class="task-list"></div>
+          <p class="task-zone-empty" data-group-empty>ไม่มีงานรอในคิวของแท็บนี้</p>
+        </section>
+        <section class="task-zone zone-finished" data-group="finished" aria-labelledby="mm02-finished-title">
+          <header class="task-zone-heading"><div><h4 id="mm02-finished-title">จบงานแล้ว <span class="count-badge" data-group-count>0</span></h4><p>รวมงานเสร็จ หยุด ยกเลิก และงานที่รันต่อไม่ได้ · งานใหม่อยู่บนสุด</p></div></header>
+          <div class="task-list"></div>
+          <p class="task-zone-empty" data-group-empty>ยังไม่มีงานที่จบแล้ว</p>
+          <button id="mm02-more" class="button secondary more-button" hidden>ดูงานที่จบแล้วเพิ่มเติม</button>
+        </section>
+      </div>
       <div id="mm02-empty" class="empty-state"><span class="empty-icon">＋</span><h3>พร้อมรับงานแรก</h3><p>เลือกไฟล์และ format แล้วกดเพิ่มเข้าคิว<br>แต่ละ task จะมี progress และไฟล์ผลของตัวเอง</p></div>
-      <button id="mm02-more" class="button secondary more-button" hidden>ดูประวัติเพิ่ม</button>
     </section>
 
     <section id="panel-bom" class="tab-panel" role="tabpanel" aria-labelledby="tab-bom" hidden>
@@ -111,10 +127,26 @@
           <p class="form-notice notice" role="status" hidden></p>
         </form>
       </section>
-      <div class="task-list-heading"><h3>Tasks ของ SAP BOM Upload <span id="bom-count" class="count-badge">0</span></h3><span>MM02 และ BOM รันทีละ task</span></div>
-      <div id="bom-cards" class="task-list"></div>
+      <div class="task-list-heading"><h3>Tasks ของ SAP BOM Upload <span class="task-count-label">แสดง <span id="bom-count">0</span> งาน</span></h3><span>MM02 และ BOM รันทีละ task</span></div>
+      <div id="bom-cards" class="task-zones" hidden>
+        <section class="task-zone zone-running" data-group="running" aria-labelledby="bom-running-title">
+          <header class="task-zone-heading"><div><h4 id="bom-running-title">กำลังทำ <span class="count-badge" data-group-count>0</span></h4><p>ติดตาม progress และหยุดงานได้จากการ์ด</p></div></header>
+          <div class="task-list"></div>
+          <p class="task-zone-empty" data-group-empty>ยังไม่มีงานกำลังทำในแท็บนี้</p>
+        </section>
+        <section class="task-zone zone-queued" data-group="queued" aria-labelledby="bom-queued-title">
+          <header class="task-zone-heading"><div><h4 id="bom-queued-title">อยู่ในคิว <span class="count-badge" data-group-count>0</span></h4><p>เรียงตามลำดับที่เพิ่ม · หมายเลขคิวรวมทั้ง MM02 และ BOM</p></div></header>
+          <div class="task-list"></div>
+          <p class="task-zone-empty" data-group-empty>ไม่มีงานรอในคิวของแท็บนี้</p>
+        </section>
+        <section class="task-zone zone-finished" data-group="finished" aria-labelledby="bom-finished-title">
+          <header class="task-zone-heading"><div><h4 id="bom-finished-title">จบงานแล้ว <span class="count-badge" data-group-count>0</span></h4><p>รวมงานเสร็จ หยุด ยกเลิก และงานที่รันต่อไม่ได้ · งานใหม่อยู่บนสุด</p></div></header>
+          <div class="task-list"></div>
+          <p class="task-zone-empty" data-group-empty>ยังไม่มีงานที่จบแล้ว</p>
+          <button id="bom-more" class="button secondary more-button" hidden>ดูงานที่จบแล้วเพิ่มเติม</button>
+        </section>
+      </div>
       <div id="bom-empty" class="empty-state"><span class="empty-icon">＋</span><h3>ยังไม่มีงาน BOM</h3><p>เพิ่มงานไว้ได้แม้กำลังรัน MM02<br>ระบบจะทำตามลำดับคิวรวม</p></div>
-      <button id="bom-more" class="button secondary more-button" hidden>ดูประวัติเพิ่ม</button>
     </section>
 
     <footer class="app-footer">เก็บผลทุกรายการจนกดลบงาน · ดูรายละเอียดทั้งหมดได้ทีละหน้า หรือดาวน์โหลด Excel · ลบงานที่จบแล้วเพื่อคืนพื้นที่ได้</footer>
@@ -150,13 +182,17 @@
   <template id="task-template">
     <article class="task-card">
       <header class="task-header">
-        <div class="task-heading"><span class="task-type"></span><h3 class="task-filename"></h3><p class="task-meta"></p></div>
+        <div class="task-heading"><div class="task-identity"><span class="task-number"></span><span class="task-type"></span></div><h5 class="task-filename"></h5><p class="task-meta"></p></div>
         <span class="task-state"></span>
       </header>
       <div class="task-body">
-        <div class="progress-heading"><span class="progress-text"></span><span class="progress-percent"></span></div>
-        <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="progress-fill"></div></div>
-        <div class="counters"><span class="counter success">Success <strong data-counter="success">0</strong></span><span class="counter error">Error <strong data-counter="error">0</strong></span><span class="counter skipped">Skipped <strong data-counter="skipped">0</strong></span></div>
+        <div class="task-overview">
+          <div class="task-progress">
+            <div class="progress-heading"><span class="progress-text"></span><span class="progress-percent"></span></div>
+            <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="progress-fill"></div></div>
+          </div>
+          <div class="counters"><span class="counter success">สำเร็จ <strong data-counter="success">0</strong></span><span class="counter error">ผิดพลาด <strong data-counter="error">0</strong></span><span class="counter skipped">ข้าม <strong data-counter="skipped">0</strong></span></div>
+        </div>
         <p class="task-message"></p>
         <details class="task-details">
           <summary>รายละเอียดรายการ <span>Row · Material · Status</span></summary>
@@ -169,8 +205,8 @@
           </nav>
         </details>
         <div class="task-actions">
-          <a class="button primary result-link" hidden>↓ Download Excel</a>
-          <a class="button secondary log-link" hidden>↓ Log</a>
+          <a class="button primary result-link" hidden>↓ ดาวน์โหลด Excel</a>
+          <a class="button secondary log-link" hidden>↓ ดาวน์โหลด Log</a>
           <button class="button danger stop-button" hidden>หยุด</button>
           <button class="button text-button delete-button" hidden>ลบงานและไฟล์</button>
         </div>
