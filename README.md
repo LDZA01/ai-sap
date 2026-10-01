@@ -9,7 +9,15 @@ Both use one shared FIFO queue on the Windows SAP desktop. Tasks of the same for
 added repeatedly while another task is running. Each task has its own files, progress,
 stop request and result download.
 
-- **Add to queue** validates the files and starts automatically when the queue is available.
+- **Validate files** must succeed before **Add to queue** becomes available in either tab.
+  Changing a file or format requires validation again. MM02 validation reads the entire
+  workbook and fills Row Limit with the detected number of data rows. You can then edit the
+  limit and enqueue immediately without validating again; a blank limit runs all rows.
+  After enqueueing succeeds,
+  all controls reset (including file uploads and row limit), and the next task must be
+  validated again. Failed uploads keep the selected inputs for correction and revalidation.
+  The server also validates the uploaded files before accepting them into the queue.
+- **Add to queue** starts automatically when the queue is available.
 - **Pause queue** lets the current task finish and holds subsequent tasks.
 - **Stop task** finishes the current material (MM02) or entire BOM group (CS01), saves partial
   results and proceeds to the next task. Cancelling a waiting task never touches SAP.
@@ -23,13 +31,20 @@ Run **one web worker** on the SAP desktop. An OS file lock also prevents a secon
 process from starting another queue against the same data directory. Avoid development
 reload while a SAP task is active. SAP access runs on one dedicated thread with COM
 initialization; existing GUI selectors and material/BOM entry steps are unchanged.
+Each web process starts its own queue service, so additional Uvicorn workers are rejected
+by the lock. `--workers 1` refers to the web server process count, not the number of tasks
+you can enqueue; it is explicit even though one worker is normally Uvicorn's default.
 
 ### Storage
 
-`data/tasks.sqlite3` stores indexed task metadata and at most **200 latest row outcomes per
-task**, with one record per row. Excel workbooks and raw logs are stored separately under
+`data/tasks.sqlite3` stores indexed task metadata and **all row outcomes until the task is
+deleted**, with one record per row. Repeated status updates replace that row's record rather
+than creating duplicates. Excel workbooks and raw logs are stored separately under
 `data/tasks/<task_id>/`; they are not copied into SQLite. Full results remain in the output
-Excel file. Cards load history in pages and row details on demand.
+Excel file. Cards load history in pages and row details on demand, up to 200 records per
+page. Row navigation uses indexed row-number cursors; this page size does not limit storage.
+Existing databases are used without a migration. Older outcomes already pruned by the
+previous version remain available only in the output Excel files.
 
 SQLite uses WAL, short transactions, foreign keys, incremental vacuum and a WAL checkpoint
 threshold. Deleting a finished task removes only that task's directory and database records,

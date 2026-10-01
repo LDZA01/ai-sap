@@ -8,11 +8,11 @@ from pathlib import Path
 
 ACTIVE_STATES = ("queued", "running", "stopping")
 TERMINAL_STATES = ("completed", "stopped", "cancelled", "failed", "interrupted")
-DETAIL_LIMIT = 200
+DETAIL_PAGE_SIZE = 200
 
 
 class TaskStore:
-    """Small durable snapshots, not a copy of the input workbooks or raw logs."""
+    """Durable task metadata and all row outcomes, without workbook or log copies."""
 
     def __init__(self, path: Path):
         self.path = path
@@ -139,10 +139,6 @@ class TaskStore:
                     "INSERT INTO task_rows VALUES(?,?,?,?) ON CONFLICT(task_seq,row_number) DO UPDATE SET material=excluded.material,status=excluded.status",
                     (task["seq"], int(data["row"]), str(data["material"])[:256], str(data["status"])[:2048]),
                 )
-                connection.execute(
-                    "DELETE FROM task_rows WHERE task_seq=? AND row_number < COALESCE((SELECT row_number FROM task_rows WHERE task_seq=? ORDER BY row_number DESC LIMIT 1 OFFSET ?), -1)",
-                    (task["seq"], task["seq"], DETAIL_LIMIT - 1),
-                )
 
     def finish(self, task_id, state, message, output_name=None, log_name=None, result=None):
         with self.connection() as connection:
@@ -202,6 +198,41 @@ class TaskStore:
                 "SELECT row_number,material,status FROM task_rows WHERE task_seq=(SELECT seq FROM tasks WHERE id=?) ORDER BY row_number",
                 (task_id,),
             )]
+
+    def row_page(self, task_id, before=None, after=None, limit=DETAIL_PAGE_SIZE):
+        if before is not None and after is not None:
+            raise ValueError("Use either before or after, not both")
+        with self.connection() as connection:
+            # Keep the page and its navigation cursors in the same read snapshot.
+            connection.execute("BEGIN")
+            task = connection.execute("SELECT seq FROM tasks WHERE id=?", (task_id,)).fetchone()
+            if task is None:
+                return {"rows": [], "previous_cursor": None, "next_cursor": None, "limit": limit}
+            parameters = [task["seq"]]
+            clause, order = "", "DESC"
+            if before is not None:
+                clause = " AND row_number<?"
+                parameters.append(before)
+            elif after is not None:
+                clause, order = " AND row_number>?", "ASC"
+                parameters.append(after)
+            parameters.append(limit)
+            rows = [dict(row) for row in connection.execute(
+                "SELECT row_number,material,status FROM task_rows WHERE task_seq=?"
+                + clause + " ORDER BY row_number " + order + " LIMIT ?", parameters,
+            )]
+            if order == "DESC":
+                rows.reverse()
+            previous_cursor = next_cursor = None
+            if rows:
+                first, last = rows[0]["row_number"], rows[-1]["row_number"]
+                if connection.execute("SELECT 1 FROM task_rows WHERE task_seq=? AND row_number<? LIMIT 1",
+                                      (task["seq"], first)).fetchone():
+                    previous_cursor = first
+                if connection.execute("SELECT 1 FROM task_rows WHERE task_seq=? AND row_number>? LIMIT 1",
+                                      (task["seq"], last)).fetchone():
+                    next_cursor = last
+            return {"rows": rows, "previous_cursor": previous_cursor, "next_cursor": next_cursor, "limit": limit}
 
     def delete(self, task_id):
         with self.connection() as connection:

@@ -18,7 +18,7 @@ from app.characteristic_process import read_logon_config
 from app.characteristic_reader import load_characteristics
 from app.config_reader import read_config
 from app.task_queue import TaskQueue
-from app.task_store import DETAIL_LIMIT
+from app.task_store import DETAIL_PAGE_SIZE
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 FORMATS = {"paper", "vendor", "country_region", "melamine_color"}
@@ -176,9 +176,13 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
         return _public_task(require_task(task_id))
 
     @application.get("/api/tasks/{task_id}/rows")
-    async def rows(task_id: str):
+    async def rows(task_id: str, before: int | None = Query(None, ge=1),
+                   after: int | None = Query(None, ge=1),
+                   limit: int = Query(DETAIL_PAGE_SIZE, ge=1, le=DETAIL_PAGE_SIZE)):
         require_task(task_id)
-        return {"rows": await asyncio.to_thread(service.store.rows, task_id), "limit": DETAIL_LIMIT}
+        if before is not None and after is not None:
+            raise HTTPException(422, "กรุณาระบุ before หรือ after อย่างใดอย่างหนึ่ง")
+        return await asyncio.to_thread(service.store.row_page, task_id, before, after, limit)
 
     @application.post("/api/tasks/{task_id}/stop")
     async def stop(task_id: str):
