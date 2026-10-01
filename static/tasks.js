@@ -3,7 +3,7 @@
 (() => {
   const formats = {paper: 'Paper Y/N', vendor: 'Vendor', country_region: 'Country/Region Key', melamine_color: 'Melamine Color', bom: 'SAP BOM Upload'};
   const columns = {paper: 'Paper', vendor: 'Vendor code', country_region: 'Country code', melamine_color: 'Melamine Color'};
-  const stateLabels = {queued: 'รอคิว', running: 'กำลังรัน', stopping: 'กำลังหยุด…', completed: 'เสร็จแล้ว', stopped: 'หยุดแล้ว', cancelled: 'ยกเลิกแล้ว', failed: 'เกิดข้อผิดพลาด', interrupted: 'งานถูกขัดจังหวะ'};
+  const stateLabels = {queued: 'รอคิว', running: 'กำลังทำ', stopping: 'กำลังหยุด…', completed: 'เสร็จแล้ว', stopped: 'หยุดแล้ว', cancelled: 'ยกเลิกแล้ว', failed: 'เกิดข้อผิดพลาด', interrupted: 'งานถูกขัดจังหวะ'};
   const activeStates = new Set(['queued', 'running', 'stopping']);
   const cards = {mm02: new Map(), bom: new Map()};
   const historyCursor = {mm02: null, bom: null};
@@ -369,17 +369,24 @@
     record.task = task;
     const element = record.element;
     element.className = 'task-card state-' + task.state;
+    element.classList.toggle('has-errors', task.state === 'completed' && task.error > 0);
+    element.querySelector('.task-number').textContent = 'Task #' + task.seq;
     element.querySelector('.task-type').textContent = formats[task.format_name];
     element.querySelector('.task-filename').textContent = task.filename;
-    element.querySelector('.task-meta').textContent = 'Task #' + task.seq + ' · เพิ่มเมื่อ ' + formatTime(task.created_at) + (task.row_limit ? ' · จำกัด ' + task.row_limit + ' แถว' : ' · ทั้งหมด') + (task.finished_at ? ' · จบเมื่อ ' + formatTime(task.finished_at) : '');
-    element.querySelector('.task-state').textContent = stateLabels[task.state] + (task.state === 'queued' && task.queue_position ? ' #' + task.queue_position : task.state === 'completed' && task.error ? ' · มี Error' : '');
+    element.querySelector('.task-filename').id = 'task-name-' + task.id;
+    element.setAttribute('aria-labelledby', 'task-name-' + task.id);
+    element.querySelector('.task-meta').textContent = 'เพิ่มเมื่อ ' + formatTime(task.created_at) + (task.row_limit ? ' · จำกัด ' + task.row_limit + ' แถว' : ' · ทั้งหมด') + (task.started_at ? ' · เริ่ม ' + formatTime(task.started_at) : '') + (task.finished_at ? ' · จบ ' + formatTime(task.finished_at) : '');
+    element.querySelector('.task-state').textContent = stateLabels[task.state] + (task.state === 'queued' && task.queue_position ? ' · ลำดับ ' + task.queue_position : task.state === 'completed' && task.error ? ' · มีข้อผิดพลาด' : '');
     const percent = task.total > 0 ? Math.min(100, Math.round(task.processed / task.total * 100)) : 0;
     element.querySelector('.progress-text').textContent = task.processed + ' / ' + task.total + (task.kind === 'mm02' ? ' แถว' : ' กลุ่ม BOM');
     element.querySelector('.progress-percent').textContent = percent + '%';
     element.querySelector('.progress-fill').style.width = percent + '%';
     element.querySelector('.progress-track').setAttribute('aria-valuenow', String(percent));
+    element.querySelector('.progress-track').setAttribute('aria-label', 'ความคืบหน้า Task #' + task.seq);
     for (const counter of ['success', 'error', 'skipped']) element.querySelector('[data-counter="' + counter + '"]').textContent = task[counter];
-    element.querySelector('.task-message').textContent = task.message || (task.state === 'queued' ? 'รอให้งานก่อนหน้าเสร็จ จะเริ่มให้อัตโนมัติ' : '');
+    const message = element.querySelector('.task-message');
+    message.textContent = task.message || (task.state === 'queued' ? 'รอให้งานก่อนหน้าเสร็จ จะเริ่มให้อัตโนมัติเมื่อคิวพร้อม' : '');
+    message.hidden = !message.textContent;
     for (const [selector, url] of [['.result-link', task.result_url], ['.log-link', task.log_url]]) {
       const link = element.querySelector(selector);
       link.hidden = !url;
@@ -389,22 +396,40 @@
     const stop = element.querySelector('.stop-button');
     stop.hidden = !activeStates.has(task.state);
     stop.disabled = task.state === 'stopping';
-    stop.textContent = task.state === 'queued' ? 'ยกเลิก' : task.state === 'stopping' ? 'กำลังหยุด…' : 'หยุด';
+    stop.textContent = task.state === 'queued' ? 'ยกเลิกงาน' : task.state === 'stopping' ? 'กำลังหยุด…' : 'หยุดงาน';
     element.querySelector('.delete-button').hidden = activeStates.has(task.state);
     const signature = task.processed + ':' + task.state;
     if (element.querySelector('details').open && record.rowsSignature !== signature) loadRows(record);
   }
 
   function updateList(kind) {
-    const list = document.getElementById(kind + '-cards');
+    const zones = document.getElementById(kind + '-cards');
     const records = [...cards[kind].values()];
-    const rank = task => task.state === 'running' || task.state === 'stopping' ? 0 : task.state === 'queued' ? 1 : 2;
-    records.sort((a, b) => rank(a.task) - rank(b.task) || (rank(a.task) === 2 ? b.task.seq - a.task.seq : a.task.seq - b.task.seq));
-    records.forEach((record, index) => {
-      if (list.children[index] !== record.element) list.insertBefore(record.element, list.children[index] || null);
-    });
+    const groups = {running: [], queued: [], finished: []};
+    for (const record of records) {
+      const state = record.task.state;
+      const group = state === 'running' || state === 'stopping' ? 'running' : state === 'queued' ? 'queued' : 'finished';
+      groups[group].push(record);
+    }
+    const focusedControl = document.activeElement;
+    const restoreFocus = zones.contains(focusedControl);
+    for (const [name, groupRecords] of Object.entries(groups)) {
+      const zone = zones.querySelector('[data-group="' + name + '"]');
+      const list = zone.querySelector('.task-list');
+      groupRecords.sort((a, b) => name === 'finished' ? b.task.seq - a.task.seq : a.task.seq - b.task.seq);
+      groupRecords.forEach((record, index) => {
+        // Keep the same card and its expanded row details when its status changes.
+        if (list.children[index] !== record.element) list.insertBefore(record.element, list.children[index] || null);
+      });
+      zone.querySelector('[data-group-count]').textContent = groupRecords.length;
+      zone.querySelector('[data-group-empty]').hidden = groupRecords.length > 0;
+    }
+    zones.hidden = records.length === 0;
     document.getElementById(kind + '-empty').hidden = records.length > 0;
     document.getElementById(kind + '-count').textContent = records.length;
+    if (restoreFocus && focusedControl.isConnected && !focusedControl.hidden && document.activeElement !== focusedControl) {
+      focusedControl.focus({preventScroll: true});
+    }
   }
 
   async function refresh() {

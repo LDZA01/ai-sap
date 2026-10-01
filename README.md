@@ -9,6 +9,15 @@ Both use one shared FIFO queue on the Windows SAP desktop. Tasks of the same for
 added repeatedly while another task is running. Each task has its own files, progress,
 stop request and result download.
 
+Both tabs show one full-width task card per row, grouped into **Running**, **Queued** and
+**Finished** sections with counts. Running includes tasks that are stopping; queued tasks
+keep FIFO order and show their position in the shared MM02/BOM queue. Finished includes
+completed, stopped, cancelled, failed and interrupted tasks, with newer task numbers first.
+Completed tasks with row errors use an amber status so they are easy to distinguish from
+fully successful tasks. History counts refer to the cards currently loaded; older finished
+tasks remain accessible through **Load more** in the Finished section. Cards keep their
+expanded row details as they move between sections during live updates.
+
 - **Validate files** must succeed before **Add to queue** becomes available in either tab.
   Changing a file or format requires validation again. MM02 validation reads the entire
   workbook and fills Row Limit with the detected number of data rows. You can then edit the
