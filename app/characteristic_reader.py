@@ -39,10 +39,14 @@ def load_characteristics(path: Path, limit: int | None = 5, format_name: str = "
         header = _resolve_columns(sheet, format_name)
 
         items: list[CharacteristicItem] = []
-        for row_number in range(header.row + 1, sheet.max_row + 1):
-            material = _text(sheet.cell(row=row_number, column=header.item_column).value)
-            value = _text(sheet.cell(row=row_number, column=header.value_column).value)
-            status = _text(sheet.cell(row=row_number, column=header.status_column).value)
+        # Read-only worksheets must be streamed once; individual .cell calls reparse XML.
+        rows = sheet.iter_rows(min_row=header.row + 1,
+                               max_col=max(header.item_column, header.value_column, header.status_column),
+                               values_only=True)
+        for row_number, row in enumerate(rows, start=header.row + 1):
+            material = _text(row[header.item_column - 1])
+            value = _text(row[header.value_column - 1])
+            status = _text(row[header.status_column - 1])
             if not material and not value:
                 continue
             items.append(

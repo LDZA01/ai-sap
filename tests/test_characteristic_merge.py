@@ -211,6 +211,7 @@ class CharacteristicBatchTests(unittest.TestCase):
                 with self.subTest(format=format_name, error=str(error)):
                     result, statuses, events, progress = self.run_batch(format_name, "classification", error)
                     self.assertEqual((result.success_count, result.error_count, result.skipped_count), (1, 1, 0))
+                    self.assertFalse(result.halted)
                     self.assertIn("View Classification selection failed", statuses[0])
                     self.assertEqual(statuses[1], "Success")
                     self.assertEqual([event for event in events if event[0] == "save"], [("save", "MAT2")])
@@ -224,6 +225,8 @@ class CharacteristicBatchTests(unittest.TestCase):
                     format_name, "classification", RuntimeError("Classification not found"), reset_fails=True,
                 )
                 self.assertEqual((result.success_count, result.error_count, result.skipped_count), (0, 1, 0))
+                self.assertTrue(result.halted)
+                self.assertIn("reset MM02", result.halt_reason)
                 self.assertIn("View Classification selection failed", statuses[0])
                 self.assertIsNone(statuses[1])
                 self.assertNotIn(("row", "MAT2"), events)
@@ -243,6 +246,7 @@ class CharacteristicBatchTests(unittest.TestCase):
         )
         self.assertEqual((result.success_count, result.error_count, result.skipped_count), (0, 1, 0))
         self.assertEqual(statuses[0], "The server threw an exception.")
+        self.assertTrue(result.halted)
         self.assertIsNone(statuses[1])
         self.assertNotIn(("row", "MAT2"), events)
 

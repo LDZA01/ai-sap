@@ -80,3 +80,6 @@ class RunResult:
     error_count: int
     skipped_count: int
     email_sent: bool
+    stopped: bool = False
+    halted: bool = False
+    halt_reason: str = ""
