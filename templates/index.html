@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SAP Task Console</title>
-  <link rel="stylesheet" href="/static/style.css">
-  <script src="/static/tasks.js" defer></script>
+  <link rel="stylesheet" href="{{ url_for('static', path='style.css') }}?v={{ asset_versions['style.css'] }}">
+  <script src="{{ url_for('static', path='tasks.js') }}?v={{ asset_versions['tasks.js'] }}" defer></script>
 </head>
 <body>
   <main class="shell">

@@ -77,6 +77,28 @@ Open:
 http://localhost:8000
 ```
 
+### VM access and WebSocket troubleshooting
+
+To access the Windows VM from another machine, start the server from this checkout:
+
+```powershell
+python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1
+```
+
+Open `http://<VM-IP>:8000/`. The current dashboard connects to `/ws/tasks`.
+Repeated `WebSocket /ws/mm02/status 403` messages indicate a client requesting the
+old dashboard endpoint, which does not exist in the task queue app. Deploy `app/`,
+`templates/` and `static/` from the same revision, then restart the web server when
+no SAP task is active. Close old browser tabs and reopen `/` with a hard refresh
+(`Ctrl+F5`). Check browser Network tools: the WebSocket URL should end in `/ws/tasks`
+and the handshake should return `101 Switching Protocols`.
+
+The dashboard HTML uses `Cache-Control: no-store`, and CSS/JavaScript URLs include
+content versions so a new deployment loads its matching assets. Tabs already open
+before deployment still need refreshing. If `/ws/tasks` itself fails behind a
+reverse proxy, check that the proxy forwards WebSocket upgrades. The dashboard also
+polls task status every three seconds while its WebSocket is disconnected.
+
 ## Files
 
 - `examples/SAP_Configure_Template.xlsx` contains SAP, email, and runtime parameters.

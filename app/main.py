@@ -4,6 +4,7 @@ import asyncio
 import shutil
 import tempfile
 from contextlib import asynccontextmanager
+from hashlib import sha256
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -73,10 +74,17 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
     application.state.task_queue = service
     application.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
     templates = Jinja2Templates(directory=BASE_DIR / "templates")
+    asset_versions = {
+        name: sha256((BASE_DIR / "static" / name).read_bytes()).hexdigest()[:16]
+        for name in ("style.css", "tasks.js")
+    }
 
     @application.get("/", response_class=HTMLResponse)
     async def index(request: Request):
-        return templates.TemplateResponse(request=request, name="index.html", context={})
+        return templates.TemplateResponse(
+            request=request, name="index.html", context={"asset_versions": asset_versions},
+            headers={"Cache-Control": "no-store"},
+        )
 
     def prepare_task(kind, config_file, source_file, format_name, row_limit):
         task_id = uuid4().hex

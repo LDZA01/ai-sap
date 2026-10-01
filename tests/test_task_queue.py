@@ -3,17 +3,19 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import re
 import tempfile
 import threading
 import time
 import unittest
+from hashlib import sha256
 from unittest.mock import patch
 from pathlib import Path
 from uuid import uuid4
 
 from openpyxl import Workbook
 
-from app.main import create_app
+from app.main import BASE_DIR, create_app
 from app.characteristic_reader import CharacteristicStatusWriter, load_characteristics
 from app.models import RunResult
 from app.task_queue import QueueOwnerLock, TaskQueue
@@ -331,6 +333,89 @@ class TaskApiTests(unittest.TestCase):
         self.assertIn(b'id="panel-bom"', payload)
         self.assertIn(b'id="task-template"', payload)
         self.assertNotIn(b"cdn.", payload)
+
+    def test_dashboard_is_not_cached_and_assets_change_with_content(self):
+        messages = []
+
+        async def capture_app(scope, receive, send):
+            async def capture(message):
+                messages.append(message)
+                await send(message)
+            await self.app(scope, receive, capture)
+
+        status, payload = asyncio.run(asgi_request(capture_app, "GET", "/"))
+        self.assertEqual(status, 200)
+        headers = dict(next(message["headers"] for message in messages
+                            if message["type"] == "http.response.start"))
+        self.assertEqual(headers[b"cache-control"], b"no-store")
+        asset_urls = re.findall(rb'/static/(?:tasks\.js|style\.css)\?v=[a-f0-9]{16}', payload)
+        self.assertEqual(len(asset_urls), 2)
+        for url in asset_urls:
+            self.assertEqual(self.request("GET", url.decode())[0], 200)
+
+        original = (BASE_DIR / "static" / "tasks.js").read_bytes()
+        updated_assets = {
+            "tasks.js": original + b"\n// Updated deployment",
+            "style.css": (BASE_DIR / "static" / "style.css").read_bytes(),
+        }
+        with patch.object(Path, "read_bytes", autospec=True,
+                          side_effect=lambda path: updated_assets[path.name]):
+            updated_app = create_app(Path(self.temporary.name), self.queue)
+        _status, updated_payload = asyncio.run(asgi_request(updated_app, "GET", "/"))
+        updated_version = sha256(original + b"\n// Updated deployment").hexdigest()[:16].encode()
+        self.assertIn(b"/static/tasks.js?v=" + updated_version, updated_payload)
+        self.assertNotEqual(payload, updated_payload)
+
+    def test_task_websocket_accepts_remote_client_and_notifies_changes(self):
+        async def exchange():
+            incoming = asyncio.Queue()
+            await incoming.put({"type": "websocket.connect"})
+            messages = []
+            notifications = 0
+
+            async def send(message):
+                nonlocal notifications
+                messages.append(message)
+                if message["type"] == "websocket.send":
+                    notifications += 1
+                    if notifications == 1:
+                        self.queue.changed()
+                        await incoming.put({"type": "websocket.receive", "text": "ping"})
+                    else:
+                        await incoming.put({"type": "websocket.disconnect", "code": 1000})
+
+            scope = {"type": "websocket", "asgi": {"version": "3.0"},
+                     "scheme": "ws", "path": "/ws/tasks", "raw_path": b"/ws/tasks",
+                     "query_string": b"", "root_path": "", "headers": [],
+                     "client": ("10.1.162.58", 62440), "server": ("vm", 8000),
+                     "subprotocols": []}
+            await asyncio.wait_for(self.app(scope, incoming.get, send), timeout=2)
+            return messages
+
+        messages = asyncio.run(exchange())
+        self.assertEqual(messages[0]["type"], "websocket.accept")
+        events = [json.loads(message["text"]) for message in messages
+                  if message["type"] == "websocket.send"]
+        self.assertEqual(len(events), 2)
+        self.assertEqual(events[0]["type"], "changed")
+        self.assertGreater(events[1]["version"], events[0]["version"])
+
+    def test_old_dashboard_websocket_is_rejected_before_accept(self):
+        async def exchange():
+            messages = []
+
+            async def receive():
+                return {"type": "websocket.connect"}
+
+            async def send(message):
+                messages.append(message)
+
+            await self.app({"type": "websocket", "path": "/ws/mm02/status",
+                            "root_path": "", "query_string": b"", "headers": []}, receive, send)
+            return messages
+
+        messages = asyncio.run(exchange())
+        self.assertEqual([message["type"] for message in messages], ["websocket.close"])
 
 
 if __name__ == "__main__":
