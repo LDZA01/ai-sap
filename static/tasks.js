@@ -10,6 +10,11 @@
   const historyLoaded = {mm02: false, bom: false};
   const template = document.getElementById('task-template');
   const pageError = document.getElementById('page-error');
+  const deleteDialog = document.getElementById('delete-dialog');
+  const deleteConfirm = document.getElementById('delete-dialog-confirm');
+  const deleteError = document.getElementById('delete-dialog-error');
+  let pendingDelete = null;
+  let deletingTask = false;
   let refreshInFlight = false;
   let refreshAgain = false;
   let refreshTimer;
@@ -31,6 +36,76 @@
     pageError.textContent = error.message || String(error);
     pageError.hidden = false;
   }
+
+  function closeDeleteDialog() {
+    if (deletingTask) return;
+    deleteDialog.close();
+    pendingDelete = null;
+    document.body.classList.remove('modal-open');
+  }
+
+  function openDeleteDialog(record) {
+    if (deleteDialog.open || activeStates.has(record.task.state)) return;
+    pendingDelete = record;
+    const task = record.task;
+    document.getElementById('delete-task-meta').textContent = 'Task #' + task.seq + ' · ' + formats[task.format_name];
+    document.getElementById('delete-task-filename').textContent = task.filename;
+    deleteError.hidden = true;
+    deleteError.textContent = '';
+    deleteConfirm.textContent = 'ลบงานและไฟล์';
+    deleteDialog.showModal();
+    document.body.classList.add('modal-open');
+  }
+
+  deleteDialog.querySelectorAll('[data-delete-cancel]').forEach(button => {
+    button.addEventListener('click', closeDeleteDialog);
+  });
+  deleteDialog.addEventListener('cancel', event => {
+    event.preventDefault();
+    closeDeleteDialog();
+  });
+  deleteDialog.addEventListener('click', event => {
+    if (event.target !== deleteDialog) return;
+    const bounds = deleteDialog.getBoundingClientRect();
+    if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) closeDeleteDialog();
+  });
+  deleteConfirm.addEventListener('click', async () => {
+    if (deletingTask || !pendingDelete) return;
+    const record = pendingDelete;
+    const task = record.task;
+    const cardButton = record.element.querySelector('.delete-button');
+    let deleted = false;
+    deletingTask = true;
+    cardButton.disabled = true;
+    deleteDialog.setAttribute('aria-busy', 'true');
+    deleteDialog.querySelectorAll('button').forEach(button => { button.disabled = true; });
+    deleteConfirm.textContent = 'กำลังลบ…';
+    deleteError.hidden = true;
+    try {
+      await api('/api/tasks/' + task.id, {method: 'DELETE'});
+      record.element.remove();
+      cards[task.kind].delete(task.id);
+      updateList(task.kind);
+      deleted = true;
+    } catch (error) {
+      deleteError.textContent = error.message;
+      deleteError.hidden = false;
+    } finally {
+      deletingTask = false;
+      cardButton.disabled = false;
+      deleteDialog.removeAttribute('aria-busy');
+      deleteDialog.querySelectorAll('button').forEach(button => { button.disabled = false; });
+      deleteConfirm.textContent = 'ลบงานและไฟล์';
+      if (deleted) closeDeleteDialog();
+    }
+    if (deleted) {
+      // The opener was removed; return keyboard focus to its task list heading.
+      const heading = document.querySelector('#panel-' + task.kind + ' .task-list-heading h3');
+      heading.tabIndex = -1;
+      heading.focus({preventScroll: true});
+      await refresh();
+    }
+  });
 
   function notice(form, message, isError = false) {
     const element = form.querySelector('.form-notice');
@@ -67,42 +142,121 @@
 
   document.querySelectorAll('form[data-kind]').forEach(form => {
     const kind = form.dataset.kind;
-    form.addEventListener('change', () => {
-      form.querySelector('.form-notice').hidden = true;
+    const validateButton = form.querySelector('.validate-button');
+    const addButton = form.querySelector('.add-button');
+    const fields = [...form.querySelectorAll('input, select')];
+    const rowLimit = form.elements.namedItem('row_limit');
+    let revision = 0;
+    let validatedRevision = null;
+    let validating = false;
+    let submitting = false;
+
+    function updateColumns() {
       if (kind === 'mm02') {
         document.getElementById('mm02-columns').textContent = 'คอลัมน์: Item, ' + columns[form.elements.format_name.value] + ', Status';
       }
+    }
+
+    function updateButtons() {
+      const ready = validatedRevision === revision;
+      const limitValid = !rowLimit || rowLimit.validity.valid;
+      form.setAttribute('aria-busy', String(validating || submitting));
+      validateButton.disabled = validating || submitting;
+      validateButton.textContent = validating ? 'กำลังตรวจ…' : 'ตรวจไฟล์';
+      addButton.disabled = !ready || !limitValid || validating || submitting;
+      addButton.textContent = submitting ? 'กำลังเพิ่ม…' : '＋ เพิ่มเข้าคิว';
+      addButton.title = !ready ? 'ตรวจไฟล์ให้ผ่านก่อนเพิ่มเข้าคิว'
+        : !limitValid ? 'Row Limit ต้องเป็นจำนวนเต็มตั้งแต่ 1 ขึ้นไป หรือเว้นว่างเพื่อทำทั้งหมด' : '';
+    }
+
+    function invalidateValidation() {
+      revision += 1;
+      validatedRevision = null;
+      form.querySelector('.form-notice').hidden = true;
+      updateButtons();
+    }
+
+    for (const eventName of ['input', 'change']) {
+      form.addEventListener(eventName, event => {
+        if (event.target === rowLimit) {
+          updateButtons();
+          return;
+        }
+        if (rowLimit) rowLimit.value = '';
+        invalidateValidation();
+        updateColumns();
+      });
+    }
+    form.addEventListener('reset', () => {
+      invalidateValidation();
+      // The reset event runs before the controls return to their default values.
+      queueMicrotask(updateColumns);
     });
-    form.querySelector('.validate-button').addEventListener('click', async event => {
-      if (!form.reportValidity()) return;
-      const button = event.currentTarget;
-      button.disabled = true;
+    updateButtons();
+
+    validateButton.addEventListener('click', async () => {
+      if (validating || submitting) return;
+      validatedRevision = null;
+      updateButtons();
+      // Check the workbooks independently of the editable run limit.
+      if (!fields.filter(field => field !== rowLimit).every(field => field.reportValidity())) return;
+      const checkingRevision = revision;
+      validating = true;
+      updateButtons();
       notice(form, 'กำลังตรวจไฟล์…');
       try {
         const data = new FormData(form);
-        if (data.get('row_limit') === '') data.delete('row_limit');
+        // Count the entire workbook even if a smaller limit was entered earlier.
+        data.delete('row_limit');
         const body = await api(kind === 'mm02' ? '/characteristic/validate' : '/validate', {method: 'POST', body: data});
-        notice(form, body.ok ? 'ไฟล์พร้อมใช้งาน · ' + body.total + (kind === 'mm02' ? ' แถว' : ' กลุ่ม BOM') : body.errors.join('\n'), !body.ok);
+        if (checkingRevision !== revision) {
+          notice(form, 'ข้อมูลมีการเปลี่ยนแปลง กรุณาตรวจไฟล์อีกครั้ง', true);
+          return;
+        }
+        if (body.ok === true) {
+          if (rowLimit) rowLimit.value = String(body.total);
+          validatedRevision = checkingRevision;
+          notice(form, 'ตรวจไฟล์ผ่าน · ' + body.total + (kind === 'mm02'
+            ? ' แถว · เติม Row Limit แล้ว แก้จำนวนและเพิ่มเข้าคิวได้เลย'
+            : ' กลุ่ม BOM · เพิ่มเข้าคิวได้'));
+        } else {
+          notice(form, body.errors.join('\n'), true);
+        }
       } catch (error) { notice(form, error.message, true); }
-      finally { button.disabled = false; }
+      finally { validating = false; updateButtons(); }
     });
     form.addEventListener('submit', async event => {
       event.preventDefault();
+      if (validating || submitting) return;
+      if (validatedRevision !== revision) {
+        notice(form, 'กรุณาตรวจไฟล์ให้ผ่านก่อนเพิ่มเข้าคิว', true);
+        validateButton.focus();
+        return;
+      }
       if (!form.reportValidity()) return;
-      const button = form.querySelector('.add-button');
-      if (button.disabled) return;
-      button.disabled = true;
-      button.textContent = 'กำลังเพิ่ม…';
+      // Capture the validated controls before disabling them during the upload.
+      const data = new FormData(form);
+      if (data.get('row_limit') === '') data.delete('row_limit');
+      const disabledFields = fields.map(field => field.disabled);
+      submitting = true;
+      fields.forEach(field => { field.disabled = true; });
+      updateButtons();
       try {
-        const data = new FormData(form);
-        if (data.get('row_limit') === '') data.delete('row_limit');
         const body = await api('/api/tasks/' + kind, {method: 'POST', body: data});
+        form.reset();
+        updateColumns();
         upsertCard(body.task);
         updateList(kind);
         notice(form, 'เพิ่ม task #' + body.task.seq + ' แล้ว เพิ่มงานถัดไปได้เลย');
         await refresh();
-      } catch (error) { notice(form, error.message, true); }
-      finally { button.disabled = false; button.textContent = '＋ เพิ่มเข้าคิว'; }
+      } catch (error) {
+        validatedRevision = null;
+        notice(form, error.message, true);
+      } finally {
+        submitting = false;
+        fields.forEach((field, index) => { field.disabled = disabledFields[index]; });
+        updateButtons();
+      }
     });
   });
 
@@ -131,12 +285,15 @@
     return new Date(timestamp * 1000).toLocaleString('th-TH', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
   }
 
-  async function loadRows(record) {
+  async function loadRows(record, query = record.rowQuery) {
     if (record.loadingRows) return;
     record.loadingRows = true;
+    const pageChanged = query !== record.rowQuery || record.rowsSignature === null;
+    const navigation = record.element.querySelector('.row-navigation');
+    navigation.querySelectorAll('button').forEach(button => { button.disabled = true; });
     const signature = record.task.processed + ':' + record.task.state;
     try {
-      const data = await api('/api/tasks/' + record.task.id + '/rows');
+      const data = await api('/api/tasks/' + record.task.id + '/rows' + query);
       const body = record.element.querySelector('tbody');
       const fragment = document.createDocumentFragment();
       for (const row of data.rows) {
@@ -159,9 +316,23 @@
         fragment.appendChild(tr);
       }
       body.replaceChildren(fragment);
+      record.previousRowsCursor = data.previous_cursor;
+      record.nextRowsCursor = data.next_cursor;
+      record.rowQuery = data.next_cursor === null ? '' : query;
+      const first = data.rows[0];
+      const last = data.rows[data.rows.length - 1];
+      record.element.querySelector('.details-note').textContent = first
+        ? 'แถว ' + first.row_number + '–' + last.row_number + ' · ' + data.rows.length + ' รายการในหน้านี้ · เก็บผลทุกรายการจนกดลบงาน'
+        : 'ยังไม่มีรายการที่ทำเสร็จ · เก็บผลทุกรายการจนกดลบงาน';
+      if (pageChanged) record.element.querySelector('.table-wrap').scrollTop = 0;
       record.rowsSignature = signature;
     } catch (error) { showError(error); }
-    finally { record.loadingRows = false; }
+    finally {
+      record.loadingRows = false;
+      navigation.querySelector('.rows-older').disabled = record.previousRowsCursor === null;
+      navigation.querySelector('.rows-newer').disabled = record.nextRowsCursor === null;
+      navigation.querySelector('.rows-latest').disabled = record.rowQuery === '';
+    }
   }
 
   function upsertCard(task) {
@@ -170,11 +341,19 @@
     if (!record) {
       const element = template.content.firstElementChild.cloneNode(true);
       element.dataset.taskId = task.id;
-      record = {element, task, rowsSignature: null, loadingRows: false};
+      record = {element, task, rowsSignature: null, loadingRows: false, rowQuery: '',
+        previousRowsCursor: null, nextRowsCursor: null};
       map.set(task.id, record);
       element.querySelector('details').addEventListener('toggle', () => {
         if (element.querySelector('details').open) loadRows(record);
       });
+      element.querySelector('.rows-older').addEventListener('click', () => {
+        if (record.previousRowsCursor !== null) loadRows(record, '?before=' + record.previousRowsCursor);
+      });
+      element.querySelector('.rows-newer').addEventListener('click', () => {
+        if (record.nextRowsCursor !== null) loadRows(record, '?after=' + record.nextRowsCursor);
+      });
+      element.querySelector('.rows-latest').addEventListener('click', () => loadRows(record, ''));
       element.querySelector('.stop-button').addEventListener('click', async event => {
         const button = event.currentTarget;
         button.disabled = true;
@@ -185,15 +364,7 @@
           await refresh();
         } catch (error) { showError(error); button.disabled = false; }
       });
-      element.querySelector('.delete-button').addEventListener('click', async event => {
-        if (!window.confirm('ลบ task นี้พร้อมไฟล์ต้นฉบับ Excel ผลลัพธ์ และ log? กรุณาดาวน์โหลดไฟล์ที่ต้องการเก็บก่อน')) return;
-        const button = event.currentTarget;
-        button.disabled = true;
-        try {
-          await api('/api/tasks/' + task.id, {method: 'DELETE'});
-          element.remove(); map.delete(task.id); updateList(task.kind); await refresh();
-        } catch (error) { showError(error); button.disabled = false; }
-      });
+      element.querySelector('.delete-button').addEventListener('click', () => openDeleteDialog(record));
     }
     record.task = task;
     const element = record.element;

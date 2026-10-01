@@ -17,7 +17,7 @@ from app.main import create_app
 from app.characteristic_reader import CharacteristicStatusWriter, load_characteristics
 from app.models import RunResult
 from app.task_queue import QueueOwnerLock, TaskQueue
-from app.task_store import DETAIL_LIMIT, TaskStore
+from app.task_store import TaskStore
 
 
 def wait_for(predicate, timeout=5):
@@ -190,7 +190,7 @@ class TaskStoreTests(unittest.TestCase):
                     self.assertEqual(load_characteristics(path, limit=1, format_name=format_name)[0].row_number, 4)
                     self.assertEqual(load_characteristics(path, limit=None, format_name=format_name)[1].value, "VALUE2")
 
-    def test_detail_storage_is_bounded_and_status_updates_do_not_duplicate_rows(self):
+    def test_detail_storage_retains_all_outcomes_and_status_updates_do_not_duplicate_rows(self):
         with tempfile.TemporaryDirectory() as temporary:
             store = TaskStore(Path(temporary) / "tasks.sqlite3")
             store.initialize()
@@ -202,8 +202,8 @@ class TaskStoreTests(unittest.TestCase):
                 store.progress(task_id, data)
             store.progress(task_id, data)
             rows = store.rows(task_id)
-            self.assertEqual(len(rows), DETAIL_LIMIT)
-            self.assertEqual(rows[0]["row_number"], 402)
+            self.assertEqual(len(rows), 600)
+            self.assertEqual(rows[0]["row_number"], 2)
             self.assertEqual(rows[-1]["row_number"], 601)
             self.assertLess(store.path.stat().st_size, 1024 * 1024)
             store.finish(task_id, "completed", "Done")

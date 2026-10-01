@@ -191,6 +191,14 @@ h3 {
   cursor:wait
 }
 
+.add-button:disabled {
+  cursor:not-allowed
+}
+
+form[aria-busy="true"] .button:disabled {
+  cursor:wait
+}
+
 .primary {
   color:white;
   background:var(--primary);
@@ -326,7 +334,7 @@ h3 {
 
 .form-grid {
   display:grid;
-  grid-template-columns:1fr .6fr 1.5fr 1.5fr;
+  grid-template-columns:1fr 1.5fr 1.5fr .6fr;
   gap:18px
 }
 
@@ -708,6 +716,19 @@ td:last-child {
   border-top:1px solid #edf1f4
 }
 
+.row-navigation {
+  display:flex;
+  gap:6px;
+  flex-wrap:wrap;
+  padding:0 13px 10px
+}
+
+.row-navigation .button {
+  min-height:32px;
+  padding:5px 9px;
+  font-size:11px
+}
+
 .task-actions {
   display:flex;
   gap:8px;
@@ -767,6 +788,145 @@ td:last-child {
   margin-top:35px
 }
 
+body.modal-open {
+  overflow:hidden
+}
+
+.delete-dialog {
+  width:min(480px,calc(100vw - 32px));
+  max-height:calc(100dvh - 32px);
+  padding:0;
+  margin:auto;
+  border:1px solid var(--line);
+  border-radius:20px;
+  background:var(--surface);
+  color:var(--text);
+  box-shadow:0 24px 80px #132d4438;
+  overflow:auto
+}
+
+.delete-dialog::backdrop {
+  background:#142c465c;
+  backdrop-filter:blur(3px)
+}
+
+.delete-dialog-content {
+  padding:28px
+}
+
+.delete-dialog-heading {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  margin-bottom:18px
+}
+
+.delete-dialog-icon {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  width:48px;
+  height:48px;
+  border:1px solid #f2d9de;
+  border-radius:14px;
+  background:#fff1f3;
+  color:var(--error)
+}
+
+.delete-dialog-icon svg {
+  width:24px;
+  height:24px
+}
+
+.dialog-close {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  width:36px;
+  height:36px;
+  padding:8px;
+  border:0;
+  border-radius:9px;
+  background:transparent;
+  color:var(--muted);
+  cursor:pointer
+}
+
+.dialog-close:hover {
+  background:#f1f5f8;
+  color:var(--text)
+}
+
+.dialog-close:disabled {
+  opacity:.5;
+  cursor:wait
+}
+
+.dialog-close svg {
+  width:20px;
+  height:20px
+}
+
+.delete-dialog h2 {
+  font-size:23px;
+  line-height:1.4;
+  letter-spacing:-.3px
+}
+
+.delete-dialog-description {
+  margin-top:7px;
+  color:var(--muted);
+  font-size:13px
+}
+
+.delete-task-preview {
+  display:flex;
+  flex-direction:column;
+  gap:4px;
+  padding:14px 16px;
+  margin-top:20px;
+  border:1px solid var(--line);
+  border-radius:10px;
+  background:#f7fafc
+}
+
+.delete-task-preview span {
+  color:var(--muted);
+  font-size:11px
+}
+
+.delete-task-preview strong {
+  font-size:14px;
+  overflow-wrap:anywhere
+}
+
+.delete-dialog-note {
+  color:var(--muted);
+  font-size:12px;
+  line-height:1.8;
+  margin-top:16px
+}
+
+.delete-dialog-actions {
+  display:flex;
+  justify-content:flex-end;
+  gap:10px;
+  padding-top:20px;
+  margin-top:22px;
+  border-top:1px solid #edf1f4
+}
+
+.danger-filled {
+  color:white;
+  background:var(--error);
+  border-color:var(--error)
+}
+
+.danger-filled:hover {
+  background:#ad3d4d;
+  border-color:#ad3d4d
+}
+
 @media(max-width:1000px) {
   .form-grid {
     grid-template-columns:1fr 1fr
@@ -778,6 +938,12 @@ td:last-child {
 }
 
 @media(max-width:640px) {
+  .delete-dialog-content {
+    padding:22px
+  }
+  .delete-dialog-actions .button {
+    flex:1
+  }
   .shell {
     padding:22px 16px
   }

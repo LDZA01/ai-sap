@@ -53,21 +53,24 @@
                 <option value="melamine_color">Melamine Color</option>
               </select>
             </label>
-            <label><span>Row Limit <span class="field-note">ว่าง = ทั้งหมด</span></span>
-              <input type="number" name="row_limit" min="1" step="1" placeholder="ทั้งหมด">
-            </label>
             <label>SAP Logon Config Excel
               <input type="file" name="config_file" accept=".xlsx" required>
             </label>
             <label>Characteristic Excel
               <input type="file" name="characteristic_file" accept=".xlsx" required>
             </label>
+            <label><span>Row Limit <span class="field-note">ว่าง = ทั้งหมด</span></span>
+              <input type="number" name="row_limit" min="1" step="1" placeholder="เติมหลังตรวจไฟล์">
+            </label>
           </div>
           <div class="form-footer">
-            <p class="form-hint" id="mm02-columns">คอลัมน์: Item, Paper, Status</p>
+            <div>
+              <p class="form-hint" id="mm02-columns">คอลัมน์: Item, Paper, Status</p>
+              <p class="form-hint">ตรวจไฟล์แล้วเติม Row Limit ให้อัตโนมัติ · แก้จำนวนได้เลย · เปลี่ยนไฟล์หรือ Format ต้องตรวจใหม่</p>
+            </div>
             <div class="form-actions">
               <button type="button" class="button secondary validate-button">ตรวจไฟล์</button>
-              <button type="submit" class="button primary add-button">＋ เพิ่มเข้าคิว</button>
+              <button type="submit" class="button primary add-button" title="ตรวจไฟล์ให้ผ่านก่อนเพิ่มเข้าคิว" disabled>＋ เพิ่มเข้าคิว</button>
             </div>
           </div>
           <p class="form-notice notice" role="status" hidden></p>
@@ -96,10 +99,13 @@
             </label>
           </div>
           <div class="form-footer">
-            <p class="form-hint">หยุดหลังจบกลุ่ม BOM ปัจจุบัน · ใช้ค่ารันจาก config ของงานนี้</p>
+            <div>
+              <p class="form-hint">หยุดหลังจบกลุ่ม BOM ปัจจุบัน · ใช้ค่ารันจาก config ของงานนี้</p>
+              <p class="form-hint">ตรวจไฟล์ให้ผ่านก่อนเพิ่มเข้าคิว · เปลี่ยนไฟล์แล้วต้องตรวจใหม่</p>
+            </div>
             <div class="form-actions">
               <button type="button" class="button secondary validate-button">ตรวจไฟล์</button>
-              <button type="submit" class="button primary add-button">＋ เพิ่มเข้าคิว</button>
+              <button type="submit" class="button primary add-button" title="ตรวจไฟล์ให้ผ่านก่อนเพิ่มเข้าคิว" disabled>＋ เพิ่มเข้าคิว</button>
             </div>
           </div>
           <p class="form-notice notice" role="status" hidden></p>
@@ -111,8 +117,35 @@
       <button id="bom-more" class="button secondary more-button" hidden>ดูประวัติเพิ่ม</button>
     </section>
 
-    <footer class="app-footer">ผลครบทุกแถวอยู่ใน Excel · รายละเอียดบน card แสดงล่าสุดไม่เกิน 200 รายการ · ลบงานที่จบแล้วเพื่อคืนพื้นที่ได้</footer>
+    <footer class="app-footer">เก็บผลทุกรายการจนกดลบงาน · ดูรายละเอียดทั้งหมดได้ทีละหน้า หรือดาวน์โหลด Excel · ลบงานที่จบแล้วเพื่อคืนพื้นที่ได้</footer>
   </main>
+
+  <dialog id="delete-dialog" class="delete-dialog" aria-labelledby="delete-dialog-title" aria-describedby="delete-dialog-description delete-dialog-note">
+    <div class="delete-dialog-content">
+      <div class="delete-dialog-heading">
+        <span class="delete-dialog-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6" />
+          </svg>
+        </span>
+        <button type="button" class="dialog-close" data-delete-cancel aria-label="ปิดหน้าต่างยืนยันลบ">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
+      <h2 id="delete-dialog-title">ลบงานนี้?</h2>
+      <p id="delete-dialog-description" class="delete-dialog-description">งานและไฟล์ทั้งหมดของ task นี้จะถูกลบออก</p>
+      <div class="delete-task-preview">
+        <span id="delete-task-meta"></span>
+        <strong id="delete-task-filename"></strong>
+      </div>
+      <p id="delete-dialog-note" class="delete-dialog-note">รวมไฟล์ต้นฉบับ Excel ผลลัพธ์ รายละเอียดทุกรายการ และ log<br>ดาวน์โหลดไฟล์ที่ต้องการเก็บก่อนยืนยันลบ</p>
+      <p id="delete-dialog-error" class="notice error" role="alert" hidden></p>
+      <div class="delete-dialog-actions">
+        <button type="button" class="button secondary" data-delete-cancel autofocus>ยกเลิก</button>
+        <button type="button" class="button danger-filled" id="delete-dialog-confirm">ลบงานและไฟล์</button>
+      </div>
+    </div>
+  </dialog>
 
   <template id="task-template">
     <article class="task-card">
@@ -128,7 +161,12 @@
         <details class="task-details">
           <summary>รายละเอียดรายการ <span>Row · Material · Status</span></summary>
           <div class="table-wrap"><table><thead><tr><th>Row</th><th>Material</th><th>Status</th></tr></thead><tbody></tbody></table></div>
-          <p class="details-note">แสดงล่าสุดไม่เกิน 200 รายการ ผลครบอยู่ใน Excel</p>
+          <p class="details-note" aria-live="polite">เก็บผลทุกรายการจนกดลบงาน</p>
+          <nav class="row-navigation" aria-label="หน้ารายละเอียดรายการ">
+            <button type="button" class="button secondary rows-older" disabled>← รายการก่อนหน้า</button>
+            <button type="button" class="button secondary rows-newer" disabled>รายการถัดไป →</button>
+            <button type="button" class="button secondary rows-latest" disabled>รายการล่าสุด</button>
+          </nav>
         </details>
         <div class="task-actions">
           <a class="button primary result-link" hidden>↓ Download Excel</a>
