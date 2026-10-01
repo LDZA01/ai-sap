@@ -10,6 +10,7 @@ from openpyxl import load_workbook
 
 from app.characteristic_reader import CharacteristicStatusWriter, load_characteristics
 from app.mm02_characteristic_runner import (
+    CharacteristicNotFoundError,
     ClassificationViewError,
     MaterialNotFoundError,
     Mm02CharacteristicRunner,
@@ -219,6 +220,27 @@ def run_characteristic_process(
                     "skipped": skipped_count,
                 })
                 continue
+            except CharacteristicNotFoundError as exc:
+                item.error = "Skipped - Characteristic not found"
+                skipped_count += 1
+
+                logger.warning(
+                    "Row %s skipped: %s",
+                    item.row_number,
+                    exc,
+                )
+
+                _notify(progress_callback, {
+                    "type": "progress",
+                    "row": item.row_number,
+                    "material": item.material,
+                    "status": item.error,
+                    "success": success_count,
+                    "error": error_count,
+                    "skipped": skipped_count,
+                })
+                continue
+
             except Exception as exc:
                 item.error = str(exc)
                 error_count += 1
