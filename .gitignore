@@ -25,6 +25,7 @@ htmlcov/
 uploads/
 outputs/
 logs/
+data/
 
 # Local SAP / business workbooks
 Logon/*.xlsx

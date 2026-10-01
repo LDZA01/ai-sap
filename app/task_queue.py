@@ -1,0 +1,237 @@
+from __future__ import annotations
+
+import logging
+import os
+import re
+import shutil
+import threading
+from dataclasses import replace
+from pathlib import Path
+
+from app.characteristic_process import run_characteristic_process
+from app.models import RunResult
+from app.runner import run_process
+from app.task_store import ACTIVE_STATES, TaskStore
+
+
+class QueueOwnerLock:
+    """One worker per Windows desktop, including across server processes."""
+
+    def __init__(self, path):
+        self.path = path
+        self.file = None
+
+    def acquire(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.file = self.path.open("a+b")
+        if os.fstat(self.file.fileno()).st_size == 0:
+            self.file.write(b"0")
+            self.file.flush()
+        self.file.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(self.file.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self.file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            self.file.close()
+            self.file = None
+            raise RuntimeError("SAP queue is already running. Start the web app with one worker.") from exc
+
+    def release(self):
+        if self.file is not None:
+            self.file.close()
+            self.file = None
+
+
+class TaskQueue:
+    def __init__(self, base_dir: Path, execute=None):
+        self.root = base_dir / "data"
+        self.tasks_dir = self.root / "tasks"
+        self.store = TaskStore(self.root / "tasks.sqlite3")
+        self.owner = QueueOwnerLock(self.root / "queue.lock")
+        self.execute = execute or self._execute_sap
+        self._shutdown = threading.Event()
+        self._wake = threading.Event()
+        self._mutex = threading.RLock()
+        self._thread = None
+        self._active_id = None
+        self._active_stop = None
+        self._progress_error = None
+        self.deleted_ids = []
+        self.version = 0
+
+    def changed(self):
+        with self._mutex:
+            self.version += 1
+
+    def start(self):
+        self.owner.acquire()
+        try:
+            self.tasks_dir.mkdir(parents=True, exist_ok=True)
+            self.store.initialize()
+            for task_id in self.store.recover():
+                directory = self.task_dir(task_id)
+                outputs = list((directory / "outputs").glob("*.xlsx"))
+                logs = list((directory / "logs").glob("*.log"))
+                self.store.attach_artifacts(task_id,
+                    self._artifact_name(outputs[0], directory) if outputs else None,
+                    self._artifact_name(logs[0], directory) if logs else None)
+            self._shutdown.clear()
+            self._thread = threading.Thread(target=self._work, name="sap-task-queue", daemon=False)
+            self._thread.start()
+        except Exception:
+            self.owner.release()
+            raise
+
+    def close(self):
+        self._shutdown.set()
+        with self._mutex:
+            if self._active_stop is not None:
+                self._active_stop.set()
+        self._wake.set()
+        if self._thread is not None:
+            # Do not release ownership while SAP is still finishing its current item.
+            self._thread.join()
+        self.owner.release()
+
+    def task_dir(self, task_id):
+        if not re.fullmatch(r"[a-f0-9]{32}", task_id):
+            raise KeyError(task_id)
+        path = (self.tasks_dir / task_id).resolve()
+        if path.parent != self.tasks_dir.resolve():
+            raise ValueError("Invalid task directory")
+        return path
+
+    def enqueue(self, task_id, kind, format_name, filename, row_limit, total):
+        task = self.store.create(task_id, kind, format_name, filename, row_limit, total)
+        self.changed()
+        self._wake.set()
+        return task
+
+    def stop(self, task_id):
+        task = self.store.request_stop(task_id)
+        with self._mutex:
+            if task_id == self._active_id and self._active_stop is not None:
+                self._active_stop.set()
+        self.changed()
+        self._wake.set()
+        return task
+
+    def pause(self, paused):
+        self.store.pause(paused, "พักคิวตามคำสั่ง" if paused else "")
+        self.changed()
+        self._wake.set()
+
+    def delete(self, task_id):
+        task = self.store.get(task_id)
+        if not task:
+            raise KeyError(task_id)
+        if task["state"] in ACTIVE_STATES:
+            raise ValueError("กรุณาหยุดหรือยกเลิกงานก่อนลบ")
+        directory = self.task_dir(task_id)
+        if directory.exists():
+            shutil.rmtree(directory)
+        self.store.delete(task_id)
+        with self._mutex:
+            self.deleted_ids = [*self.deleted_ids[-199:], task_id]
+        self.changed()
+
+    def _progress(self, task_id, data):
+        try:
+            self.store.progress(task_id, data)
+        except Exception as exc:
+            with self._mutex:
+                self._progress_error = str(exc)
+                if self._active_stop is not None:
+                    self._active_stop.set()
+            logging.getLogger(__name__).exception("Could not persist task progress; stopping after current item")
+            raise
+        self.changed()
+
+    def _execute_sap(self, task, directory, stop, progress):
+        # All SAP COM objects are created, used and released on this worker thread.
+        import pythoncom
+        pythoncom.CoInitialize()
+        try:
+            # A queued task cancelled during dispatch should never connect to SAP.
+            if stop.is_set():
+                return RunResult(directory / "missing.xlsx", directory / "missing.log", 0, 0, 0, False, stopped=True)
+            if task["kind"] == "mm02":
+                return run_characteristic_process(
+                    directory / "config.xlsx", directory / "source.xlsx", directory,
+                    format_name=task["format_name"], stop_event=stop,
+                    row_limit=task["row_limit"], progress_callback=progress,
+                    artifact_dir=directory,
+                )
+            return run_process(
+                directory / "config.xlsx", directory / "source.xlsx", directory,
+                stop_event=stop, progress_callback=progress, artifact_dir=directory,
+            )
+        finally:
+            pythoncom.CoUninitialize()
+
+    @staticmethod
+    def _artifact_name(path, directory):
+        if path is None:
+            return None
+        resolved = Path(path).resolve()
+        if not resolved.is_relative_to(directory.resolve()) or not resolved.is_file():
+            return None
+        return resolved.relative_to(directory.resolve()).as_posix()
+
+    def _work(self):
+        while not self._shutdown.is_set():
+            try:
+                task = self.store.claim_next()
+                if task is None:
+                    self._wake.wait(1)
+                    self._wake.clear()
+                    continue
+                directory = self.task_dir(task["id"])
+                stop = threading.Event()
+                with self._mutex:
+                    self._active_id, self._active_stop = task["id"], stop
+                    self._progress_error = None
+                if self._shutdown.is_set() or self.store.get(task["id"])["state"] == "stopping":
+                    stop.set()
+                self.changed()
+                self._run_one(task, directory, stop)
+            except Exception:
+                logging.getLogger(__name__).exception("Queue worker failed; retaining pending tasks")
+                try:
+                    self.store.pause(True, "ระบบคิวเกิดข้อผิดพลาด กรุณาตรวจ log ก่อนเริ่มคิว")
+                    self.changed()
+                except Exception:
+                    logging.getLogger(__name__).exception("Could not persist queue failure")
+                self._wake.wait(1)
+                self._wake.clear()
+            finally:
+                with self._mutex:
+                    self._active_id = self._active_stop = None
+
+    def _run_one(self, task, directory, stop):
+        try:
+            result: RunResult = self.execute(task, directory, stop, lambda data: self._progress(task["id"], data))
+            if self._progress_error:
+                result = replace(result, halted=True, halt_reason=f"บันทึกสถานะงานไม่สำเร็จ: {self._progress_error}")
+            state = "failed" if result.halted else "stopped" if result.stopped else "completed"
+            message = result.halt_reason if result.halted else "หยุดแล้ว ผลที่ทำเสร็จยังดาวน์โหลดได้" if result.stopped else "เสร็จแล้ว มีข้อผิดพลาดบางรายการ" if result.error_count else "เสร็จแล้ว"
+            if result.halted:
+                self.store.pause(True, result.halt_reason or "SAP ไม่พร้อม กรุณาตรวจสอบก่อนเริ่มคิว")
+            self.store.finish(task["id"], state, message,
+                              self._artifact_name(result.output_path, directory),
+                              self._artifact_name(result.log_path, directory), result)
+        except Exception as exc:
+            # Preserve any partial output. Never replay an uncertain SAP save automatically.
+            outputs = list((directory / "outputs").glob("*.xlsx"))
+            logs = list((directory / "logs").glob("*.log"))
+            self.store.pause(True, "งานล้มเหลว กรุณาตรวจ SAP และผลล่าสุดก่อนเริ่มคิว")
+            self.store.finish(task["id"], "failed", str(exc),
+                              self._artifact_name(outputs[0], directory) if outputs else None,
+                              self._artifact_name(logs[0], directory) if logs else None)
+            logging.getLogger(__name__).exception("Task %s failed", task["id"])
+        finally:
+            self.changed()

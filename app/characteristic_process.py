@@ -16,7 +16,7 @@ from app.mm02_characteristic_runner import (
     Mm02CharacteristicRunner,
 )
 from app.models import AppConfig, EmailConfig, RunResult, RuntimeConfig, SapConfig
-from app.runner import setup_logger
+from app.runner import close_logger, setup_logger
 from app.sap_gui import SapGuiClient
 
 ProgressCallback = Callable[[dict], None] | None
@@ -39,6 +39,7 @@ def read_logon_config(path: Path) -> AppConfig:
         for row in sheet.iter_rows(min_row=1, max_col=2, values_only=True)
         if row and row[0] is not None
     }
+    workbook.close()
 
     missing = [
         key
@@ -102,13 +103,14 @@ def run_characteristic_process(
     stop_event: Event | None = None,
     row_limit: int | None = None,
     progress_callback: ProgressCallback = None,
+    artifact_dir: Path | None = None,
 ) -> RunResult:
     if row_limit is not None and row_limit < 1:
         raise ValueError("Row limit must be at least 1")
 
     config = read_logon_config(config_path)
-    log_dir = base_dir / config.runtime.log_folder
-    output_dir = base_dir / config.runtime.output_folder
+    log_dir = artifact_dir / "logs" if artifact_dir is not None else base_dir / config.runtime.log_folder
+    output_dir = artifact_dir / "outputs" if artifact_dir is not None else base_dir / config.runtime.output_folder
     output_dir.mkdir(parents=True, exist_ok=True)
     output_path = output_dir / f"{characteristic_path.stem}_mm02_result{characteristic_path.suffix}"
     copy2(characteristic_path, output_path)
@@ -126,6 +128,10 @@ def run_characteristic_process(
         logger.info("SAP GUI connected and verified")
     except Exception:
         logger.exception("Could not connect to or verify SAP GUI session")
+        try:
+            sap.close()
+        finally:
+            close_logger(logger)
         raise
     _notify(progress_callback, {"type": "status", "message": "Login สำเร็จ ✓ กำลังโหลดข้อมูล..."})
     runner = Mm02CharacteristicRunner(sap, log_dir, logger)
@@ -141,16 +147,25 @@ def run_characteristic_process(
     success_count = 0
     error_count = 0
     skipped_count = 0
+    stopped = False
+    halted = False
+    halt_reason = ""
 
     try:
         for item in items:
             if stop_event is not None and stop_event.is_set():
                 logger.info("MM02 characteristic update stopped by user before row %s", item.row_number)
+                stopped = True
                 break
 
             if config.runtime.skip_success_rows and item.error.strip().upper() == "SUCCESS":
                 skipped_count += 1
                 logger.info("Row %s skipped: already marked Success", item.row_number)
+                _notify(progress_callback, {
+                    "type": "progress", "row": item.row_number, "material": item.material,
+                    "status": "Skipped - Already Success", "success": success_count,
+                    "error": error_count, "skipped": skipped_count,
+                })
                 continue
 
             try:
@@ -200,6 +215,8 @@ def run_characteristic_process(
                         item.row_number,
                         reset_exc,
                     )
+                    halted = True
+                    halt_reason = f"Classification error และ reset MM02 ไม่สำเร็จ: {reset_exc}"
                     _notify(progress_callback, {
                         "type": "progress",
                         "row": item.row_number,
@@ -246,6 +263,8 @@ def run_characteristic_process(
                 error_count += 1
                 logger.exception("Row %s failed", item.row_number)
                 if _is_fatal_sap_error(exc):
+                    halted = True
+                    halt_reason = f"SAP GUI ไม่พร้อม: {exc}"
                     save_statuses()
                     logger.error("Fatal SAP GUI error detected. Stopping MM02 batch at row %s.", item.row_number)
                     _notify(progress_callback, {
@@ -266,6 +285,8 @@ def run_characteristic_process(
                         runner.reset_to_mm02()
                     except Exception as reset_exc:
                         logger.warning("Could not reset MM02 after row %s error: %s", item.row_number, reset_exc)
+                        halted = True
+                        halt_reason = f"Reset MM02 ไม่สำเร็จ: {reset_exc}"
                         _notify(progress_callback, {
                             "type": "progress",
                             "row": item.row_number,
@@ -298,20 +319,20 @@ def run_characteristic_process(
                 "skipped": skipped_count,
             })
     finally:
-        if status_writer is not None:
-            status_writer.close()
         try:
-            sap.close()
-        except Exception as exc:
-            logger.warning("Could not close SAP connection: %s", exc)
-
-    logger.info(
-        "Finished MM02 characteristic update. success=%s error=%s skipped=%s",
-        success_count,
-        error_count,
-        skipped_count,
-    )
-    return RunResult(output_path, log_path, success_count, error_count, skipped_count, False)
+            if status_writer is not None:
+                status_writer.close()
+        finally:
+            try:
+                sap.close()
+            except Exception as exc:
+                logger.warning("Could not close SAP connection: %s", exc)
+            finally:
+                logger.info("Finished MM02 characteristic update. success=%s error=%s skipped=%s",
+                            success_count, error_count, skipped_count)
+                close_logger(logger)
+    return RunResult(output_path, log_path, success_count, error_count, skipped_count, False,
+                     stopped, halted, halt_reason)
 
 
 def _is_fatal_sap_error(exc: Exception) -> bool:

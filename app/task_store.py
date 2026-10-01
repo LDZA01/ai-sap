@@ -1,0 +1,215 @@
+from __future__ import annotations
+
+import sqlite3
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+
+ACTIVE_STATES = ("queued", "running", "stopping")
+TERMINAL_STATES = ("completed", "stopped", "cancelled", "failed", "interrupted")
+DETAIL_LIMIT = 200
+
+
+class TaskStore:
+    """Small durable snapshots, not a copy of the input workbooks or raw logs."""
+
+    def __init__(self, path: Path):
+        self.path = path
+
+    @contextmanager
+    def connection(self):
+        connection = sqlite3.connect(self.path, timeout=15)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys=ON")
+        connection.execute("PRAGMA synchronous=FULL")
+        connection.execute("PRAGMA wal_autocheckpoint=256")
+        connection.execute("PRAGMA journal_size_limit=4194304")
+        try:
+            with connection:
+                yield connection
+        finally:
+            connection.close()
+
+    def initialize(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.connection() as connection:
+            connection.execute("PRAGMA auto_vacuum=INCREMENTAL")
+            connection.execute("PRAGMA journal_mode=WAL")
+            connection.execute("PRAGMA journal_size_limit=4194304")
+            connection.executescript("""
+                CREATE TABLE IF NOT EXISTS tasks (
+                    seq INTEGER PRIMARY KEY,
+                    id TEXT NOT NULL UNIQUE,
+                    kind TEXT NOT NULL CHECK(kind IN ('mm02','bom')),
+                    format_name TEXT NOT NULL,
+                    filename TEXT NOT NULL,
+                    row_limit INTEGER,
+                    state TEXT NOT NULL DEFAULT 'queued',
+                    created_at REAL NOT NULL,
+                    started_at REAL,
+                    finished_at REAL,
+                    total INTEGER NOT NULL DEFAULT 0,
+                    processed INTEGER NOT NULL DEFAULT 0,
+                    success INTEGER NOT NULL DEFAULT 0,
+                    error INTEGER NOT NULL DEFAULT 0,
+                    skipped INTEGER NOT NULL DEFAULT 0,
+                    message TEXT NOT NULL DEFAULT '',
+                    output_name TEXT,
+                    log_name TEXT
+                );
+                CREATE INDEX IF NOT EXISTS tasks_state_seq ON tasks(state,seq);
+                CREATE INDEX IF NOT EXISTS tasks_kind_seq ON tasks(kind,seq);
+                CREATE TABLE IF NOT EXISTS task_rows (
+                    task_seq INTEGER NOT NULL REFERENCES tasks(seq) ON DELETE CASCADE,
+                    row_number INTEGER NOT NULL,
+                    material TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    PRIMARY KEY(task_seq,row_number)
+                ) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS queue_settings (
+                    id INTEGER PRIMARY KEY CHECK(id=1),
+                    paused INTEGER NOT NULL DEFAULT 0,
+                    reason TEXT NOT NULL DEFAULT ''
+                );
+                INSERT OR IGNORE INTO queue_settings(id) VALUES(1);
+                PRAGMA user_version=1;
+            """)
+
+    def recover(self):
+        with self.connection() as connection:
+            interrupted = [row[0] for row in connection.execute("SELECT id FROM tasks WHERE state IN ('running','stopping')")]
+            cursor = connection.execute(
+                "UPDATE tasks SET state='interrupted', finished_at=?, message=? WHERE state IN ('running','stopping')",
+                (time.time(), "ระบบหยุดระหว่างทำงาน กรุณาตรวจผลก่อนสร้างงานใหม่"),
+            )
+            if cursor.rowcount:
+                connection.execute("UPDATE queue_settings SET paused=1,reason=? WHERE id=1",
+                                   ("พบงานที่ถูกขัดจังหวะ กรุณาตรวจ SAP และผลล่าสุดก่อนเริ่มคิว",))
+            return interrupted
+
+    def attach_artifacts(self, task_id, output_name, log_name):
+        with self.connection() as connection:
+            connection.execute("UPDATE tasks SET output_name=?,log_name=? WHERE id=?", (output_name, log_name, task_id))
+
+    def create(self, task_id, kind, format_name, filename, row_limit, total):
+        with self.connection() as connection:
+            connection.execute(
+                "INSERT INTO tasks(id,kind,format_name,filename,row_limit,total,created_at) VALUES(?,?,?,?,?,?,?)",
+                (task_id, kind, format_name, filename, row_limit, total, time.time()),
+            )
+        return self.get(task_id)
+
+    def get(self, task_id):
+        with self.connection() as connection:
+            row = connection.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+            return dict(row) if row else None
+
+    def claim_next(self):
+        with self.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if connection.execute("SELECT paused FROM queue_settings WHERE id=1").fetchone()[0]:
+                return None
+            if connection.execute("SELECT 1 FROM tasks WHERE state IN ('running','stopping') LIMIT 1").fetchone():
+                return None
+            row = connection.execute("SELECT * FROM tasks WHERE state='queued' ORDER BY seq LIMIT 1").fetchone()
+            if not row:
+                return None
+            connection.execute("UPDATE tasks SET state='running',started_at=?,message=? WHERE seq=?",
+                               (time.time(), "กำลังเริ่มงาน", row["seq"]))
+            return dict(connection.execute("SELECT * FROM tasks WHERE seq=?", (row["seq"],)).fetchone())
+
+    def progress(self, task_id, data):
+        with self.connection() as connection:
+            task = connection.execute("SELECT seq FROM tasks WHERE id=?", (task_id,)).fetchone()
+            if not task:
+                return
+            if data["type"] == "start":
+                connection.execute("UPDATE tasks SET total=? WHERE id=?", (data["total"], task_id))
+            elif data["type"] == "status":
+                connection.execute("UPDATE tasks SET message=CASE WHEN state='stopping' THEN message ELSE ? END WHERE id=?", (str(data["message"])[:2048], task_id))
+            elif data["type"] == "progress":
+                success, error, skipped = (int(data.get(key, 0)) for key in ("success", "error", "skipped"))
+                connection.execute(
+                    "UPDATE tasks SET success=?,error=?,skipped=?,processed=?,message=CASE WHEN state='stopping' THEN message ELSE ? END WHERE id=?",
+                    (success, error, skipped, success + error + skipped,
+                     f"กำลังทำรายการ {data['row']}", task_id),
+                )
+                connection.execute(
+                    "INSERT INTO task_rows VALUES(?,?,?,?) ON CONFLICT(task_seq,row_number) DO UPDATE SET material=excluded.material,status=excluded.status",
+                    (task["seq"], int(data["row"]), str(data["material"])[:256], str(data["status"])[:2048]),
+                )
+                connection.execute(
+                    "DELETE FROM task_rows WHERE task_seq=? AND row_number < COALESCE((SELECT row_number FROM task_rows WHERE task_seq=? ORDER BY row_number DESC LIMIT 1 OFFSET ?), -1)",
+                    (task["seq"], task["seq"], DETAIL_LIMIT - 1),
+                )
+
+    def finish(self, task_id, state, message, output_name=None, log_name=None, result=None):
+        with self.connection() as connection:
+            connection.execute(
+                "UPDATE tasks SET state=?,finished_at=?,message=?,output_name=?,log_name=? WHERE id=?",
+                (state, time.time(), message[:2048], output_name, log_name, task_id),
+            )
+            if result is not None:
+                connection.execute(
+                    "UPDATE tasks SET success=?,error=?,skipped=?,processed=? WHERE id=?",
+                    (result.success_count, result.error_count, result.skipped_count,
+                     result.success_count + result.error_count + result.skipped_count, task_id),
+                )
+
+    def request_stop(self, task_id):
+        with self.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute("SELECT state FROM tasks WHERE id=?", (task_id,)).fetchone()
+            if not row:
+                raise KeyError(task_id)
+            if row["state"] == "queued":
+                connection.execute("UPDATE tasks SET state='cancelled',finished_at=?,message=? WHERE id=?",
+                                   (time.time(), "ยกเลิกก่อนเริ่มงาน", task_id))
+            elif row["state"] == "running":
+                connection.execute("UPDATE tasks SET state='stopping',message=? WHERE id=?",
+                                   ("กำลังหยุดหลังจบรายการปัจจุบัน", task_id))
+        return self.get(task_id)
+
+    def pause(self, paused, reason=""):
+        with self.connection() as connection:
+            connection.execute("UPDATE queue_settings SET paused=?,reason=? WHERE id=1", (int(paused), reason[:2048]))
+
+    def snapshot(self, kind, before=None, limit=20):
+        with self.connection() as connection:
+            settings = dict(connection.execute("SELECT paused,reason FROM queue_settings WHERE id=1").fetchone())
+            counts = dict(connection.execute("SELECT state,COUNT(*) FROM tasks GROUP BY state").fetchall())
+            active = connection.execute(
+                "SELECT * FROM tasks WHERE kind=? AND state IN ('queued','running','stopping') ORDER BY seq", (kind,)
+            ).fetchall() if before is None else []
+            history = connection.execute(
+                "SELECT * FROM tasks WHERE kind=? AND state NOT IN ('queued','running','stopping') AND seq<? ORDER BY seq DESC LIMIT ?",
+                (kind, before if before is not None else 9223372036854775807, limit + 1),
+            ).fetchall()
+            queued = [row[0] for row in connection.execute("SELECT id FROM tasks WHERE state='queued' ORDER BY seq")]
+            positions = {task_id: index + 1 for index, task_id in enumerate(queued)}
+            tasks = [dict(row) for row in [*active, *history[:limit]]]
+            for task in tasks:
+                task["queue_position"] = positions.get(task["id"])
+            return {"tasks": tasks, "next_cursor": history[limit - 1]["seq"] if len(history) > limit else None,
+                    "queue": {"paused": bool(settings["paused"]), "reason": settings["reason"],
+                              "waiting": counts.get("queued", 0),
+                              "running": counts.get("running", 0) + counts.get("stopping", 0)}}
+
+    def rows(self, task_id):
+        with self.connection() as connection:
+            return [dict(row) for row in connection.execute(
+                "SELECT row_number,material,status FROM task_rows WHERE task_seq=(SELECT seq FROM tasks WHERE id=?) ORDER BY row_number",
+                (task_id,),
+            )]
+
+    def delete(self, task_id):
+        with self.connection() as connection:
+            cursor = connection.execute(
+                "DELETE FROM tasks WHERE id=? AND state NOT IN ('queued','running','stopping')", (task_id,),
+            )
+            if not cursor.rowcount:
+                raise ValueError("ลบได้เฉพาะงานที่จบแล้ว")
+        with self.connection() as connection:
+            connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            connection.execute("PRAGMA incremental_vacuum(64)")

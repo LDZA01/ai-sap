@@ -3,562 +3,141 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SAP BOM Upload</title>
-  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <title>SAP Task Console</title>
   <link rel="stylesheet" href="/static/style.css">
-  <!-- SheetJS: parse Excel client-side for instant row count -->
-  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <script src="/static/tasks.js" defer></script>
 </head>
 <body>
-  {# ── Global MM02 running banner (visible to ALL browsers polling the VM) ── #}
-  <div id="mm02-global-banner" style="display:none">
-    <span>⚙️ MM02 is running</span>
-  </div>
-
-  <main class="shell container-fluid">
-    <header class="app-header d-flex flex-column flex-lg-row align-items-start align-items-lg-center justify-content-between">
+  <main class="shell">
+    <header class="app-header">
       <div>
-        <span class="eyebrow">SAP Automation Console</span>
-        <h1>SAP Excel Processing</h1>
-        <p>Upload workbooks, validate inputs, run SAP GUI automation, and download the processed result.</p>
+        <span class="eyebrow">SAP AUTOMATION</span>
+        <h1>SAP Task Console</h1>
+        <p>เพิ่มงานไว้ แล้วให้ระบบทำต่อทีละงาน</p>
       </div>
-      <div class="header-actions d-flex flex-wrap">
-        <a class="btn btn-light" href="/">Reset</a>
-        <a class="btn btn-light" href="/examples/SAP_Configure_Template.xlsx">Config Template</a>
-        <a class="btn btn-light" href="/examples/BOM_Data_Template.xlsx">BOM Template</a>
-      </div>
+      <span class="connection-label" id="connection-label" role="status">กำลังเชื่อมต่อ…</span>
     </header>
 
-    <section class="workspace">
-      <article class="panel workflow-card card">
-        <div class="panel-heading">
-          <span class="module-badge">BOM</span>
-          <div>
-            <h2>SAP BOM Upload</h2>
-            <p>Create BOM records from Excel data.</p>
-          </div>
-        </div>
+    <section class="queue-bar" aria-label="สถานะคิวรวม">
+      <div class="queue-status">
+        <span class="status-dot" id="queue-dot"></span>
+        <div><strong id="queue-title">กำลังโหลดคิว</strong><p id="queue-subtitle">MM02 และ BOM ใช้คิวเดียวกัน เรียงตามลำดับที่เพิ่ม</p></div>
+      </div>
+      <div class="queue-controls">
+        <button id="queue-pause" class="button secondary" title="งานปัจจุบันทำต่อ แต่ยังไม่เริ่มงานถัดไป">พักคิว</button>
+        <button id="queue-resume" class="button primary" hidden>เริ่มคิว</button>
+      </div>
+    </section>
+    <p id="queue-reason" class="notice warning" hidden></p>
+    <p id="page-error" class="notice error" role="alert" hidden></p>
 
-        <form class="upload-grid bom-grid" action="/validate" method="post" enctype="multipart/form-data">
-          <label>
-            <span>SAP Configure Excel</span>
-            <input class="form-control" type="file" name="config_file" accept=".xlsx" required>
-          </label>
-          <label>
-            <span>BOM Data Excel</span>
-            <input class="form-control" type="file" name="bom_file" accept=".xlsx" required>
-          </label>
-          <div class="form-actions">
-            <button type="submit" class="btn btn-outline-secondary">Validate</button>
-            <button type="submit" formaction="/run" class="primary btn btn-primary">Start Process</button>
-          </div>
-        </form>
-      </article>
+    <nav class="tabs" role="tablist" aria-label="ประเภทงาน">
+      <button id="tab-mm02" class="tab active" role="tab" aria-selected="true" aria-controls="panel-mm02" data-tab="mm02">Characteristic Update <span>MM02</span></button>
+      <button id="tab-bom" class="tab" role="tab" aria-selected="false" aria-controls="panel-bom" tabindex="-1" data-tab="bom">SAP BOM Upload <span>CS01</span></button>
+    </nav>
 
-      <article class="panel workflow-card accent card" id="mm02-card">
-        <div class="panel-heading">
-          <span class="module-badge">MM02</span>
-          <div>
-            <h2>Characteristic Update</h2>
-            <p>Update classification values for the selected row limit.</p>
-          </div>
-          <span id="mm02-status-badge" class="mm02-badge" style="display:none"></span>
-        </div>
-
-        {# ── Phase 1: Upload form ── #}
-        <div id="mm02-upload-panel">
-          <form class="upload-grid mm02-grid" id="mm02-form" action="/characteristic/validate" method="post" enctype="multipart/form-data">
-            <label>
-              <span>Update Format</span>
-              <select class="form-select" name="format_name" id="mm02-format" required>
-                <option value="paper" {% if characteristic_format not in ["vendor", "country_region", "melamine_color"] %}selected{% endif %}>Paper Y/N</option>
-                <option value="vendor" {% if characteristic_format == "vendor" %}selected{% endif %}>Vendor</option>
-                <option value="country_region" {% if characteristic_format == "country_region" %}selected{% endif %}>Country/Region Key</option>
-                <option value="melamine_color" {% if characteristic_format == "melamine_color" %}selected{% endif %}>Melamine Color</option>
+    <section id="panel-mm02" class="tab-panel" role="tabpanel" aria-labelledby="tab-mm02">
+      <div class="section-heading">
+        <div><h2>Characteristic Update</h2><p>อัปเดตค่า classification จาก Excel เพิ่มงาน type เดิมเข้าคิวได้ระหว่างรัน</p></div>
+        <span class="module-badge">MM02</span>
+      </div>
+      <section class="upload-panel">
+        <h3>เพิ่ม task ใหม่</h3>
+        <form id="form-mm02" data-kind="mm02">
+          <div class="form-grid">
+            <label>Update Format
+              <select name="format_name" required>
+                <option value="paper">Paper Y/N</option>
+                <option value="vendor">Vendor</option>
+                <option value="country_region">Country/Region Key</option>
+                <option value="melamine_color">Melamine Color</option>
               </select>
             </label>
-            <label>
-              <span>Row Limit <span style="font-weight:400;color:var(--muted)">(ว่าง = ทั้งหมด)</span></span>
-              <input class="form-control" type="number" name="row_limit" id="mm02-row-limit" min="1" step="1"
-                     placeholder="ทั้งหมด" value="{{ characteristic_row_limit or '' }}">
+            <label><span>Row Limit <span class="field-note">ว่าง = ทั้งหมด</span></span>
+              <input type="number" name="row_limit" min="1" step="1" placeholder="ทั้งหมด">
             </label>
-            <label>
-              <span>SAP Logon Config Excel</span>
-              <input class="form-control" type="file" name="config_file" id="mm02-config-file" accept=".xlsx" required>
+            <label>SAP Logon Config Excel
+              <input type="file" name="config_file" accept=".xlsx" required>
             </label>
-            <label>
-              <span>Migrate Characteristic Excel</span>
-              <input class="form-control" type="file" name="characteristic_file" id="mm02-char-file" accept=".xlsx" required>
+            <label>Characteristic Excel
+              <input type="file" name="characteristic_file" accept=".xlsx" required>
             </label>
+          </div>
+          <div class="form-footer">
+            <p class="form-hint" id="mm02-columns">คอลัมน์: Item, Paper, Status</p>
             <div class="form-actions">
-              <button type="button" id="mm02-validate-btn" class="btn btn-outline-secondary">Validate</button>
-              <button type="button" id="mm02-start-btn" class="primary btn btn-primary" disabled title="กรุณากด Validate ก่อนเริ่มกระบวนการ">Start MM02</button>
+              <button type="button" class="button secondary validate-button">ตรวจไฟล์</button>
+              <button type="submit" class="button primary add-button">＋ เพิ่มเข้าคิว</button>
             </div>
-          </form>
-          <div id="mm02-busy-notice" class="notice error alert alert-danger" style="display:none"></div>
-          <div id="mm02-upload-errors" class="notice error alert alert-danger" style="display:none">
-            <h2>Validation Errors</h2>
-            <ul id="mm02-upload-error-list"></ul>
           </div>
-        </div>
-
-        {# ── Phase 2: Live progress panel ── #}
-        <div id="mm02-progress-panel" style="display:none">
-          <div class="mm02-progress-header">
-            <span id="mm02-progress-label">กำลังเริ่ม...</span>
-            <button type="button" id="mm02-stop-btn" class="danger btn btn-outline-danger">⏹ Stop</button>
-          </div>
-          <div class="mm02-progress-bar-wrap">
-            <div class="mm02-progress-bar" id="mm02-progress-bar"></div>
-          </div>
-          <div class="mm02-counters">
-            <span class="counter success-c">✅ <strong id="mm02-cnt-success">0</strong> Success</span>
-            <span class="counter error-c">❌ <strong id="mm02-cnt-error">0</strong> Error</span>
-            <span class="counter skip-c">⏭ <strong id="mm02-cnt-skipped">0</strong> Skipped</span>
-          </div>
-          <div class="mm02-log-wrap">
-            <table class="mm02-log-table table table-sm table-hover mb-0">
-              <thead><tr><th>Row</th><th>Material</th><th>Status</th></tr></thead>
-              <tbody id="mm02-log-body"></tbody>
-            </table>
-          </div>
-          <div class="form-actions" style="margin-top:14px">
-            <a id="mm02-download-link" class="download-result btn btn-primary" style="display:none">⬇ Download Excel</a>
-            <button type="button" id="mm02-reset-btn" class="btn btn-outline-secondary" style="display:none">← New Run</button>
-          </div>
-          <p class="muted" id="mm02-log-file" style="margin-top:8px"></p>
-        </div>
-      </article>
+          <p class="form-notice notice" role="status" hidden></p>
+        </form>
+      </section>
+      <div class="task-list-heading"><h3>Tasks ของ Characteristic Update <span id="mm02-count" class="count-badge">0</span></h3><span>งานใหม่เริ่มอัตโนมัติเมื่อถึงคิว</span></div>
+      <div id="mm02-cards" class="task-list"></div>
+      <div id="mm02-empty" class="empty-state"><span class="empty-icon">＋</span><h3>พร้อมรับงานแรก</h3><p>เลือกไฟล์และ format แล้วกดเพิ่มเข้าคิว<br>แต่ละ task จะมี progress และไฟล์ผลของตัวเอง</p></div>
+      <button id="mm02-more" class="button secondary more-button" hidden>ดูประวัติเพิ่ม</button>
     </section>
 
-    <section class="status-stack">
-      {% if validation_ok %}
-      <div class="notice success alert alert-success">Validation passed. Files are ready to process.</div>
-      {% endif %}
-
-      {% if validation_errors %}
-      <div class="notice error alert alert-danger">
-        <h2>Validation Errors</h2>
-        <ul>
-          {% for error in validation_errors %}
-          <li>{{ error }}</li>
-          {% endfor %}
-        </ul>
+    <section id="panel-bom" class="tab-panel" role="tabpanel" aria-labelledby="tab-bom" hidden>
+      <div class="section-heading">
+        <div><h2>SAP BOM Upload</h2><p>สร้าง BOM จาก Excel ติดตามผลแต่ละกลุ่ม และดาวน์โหลดแยกตาม task</p></div>
+        <div class="template-links"><a href="/examples/SAP_Configure_Template.xlsx">Config Template ↗</a><a href="/examples/BOM_Data_Template.xlsx">BOM Template ↗</a><span class="module-badge">CS01</span></div>
       </div>
-      {% endif %}
-
-      {% if run_error %}
-      <div class="notice error alert alert-danger">
-        <h2>Run Error</h2>
-        <p>{{ run_error }}</p>
-      </div>
-      {% endif %}
-
-      {% if characteristic_validation_ok %}
-      <div class="notice success alert alert-success">MM02 validation passed. Files are ready to process.</div>
-      {% endif %}
-
-      {% if characteristic_stop_notice %}
-      <div class="notice success alert alert-success">{{ characteristic_stop_notice }}</div>
-      {% endif %}
-
-      {% if characteristic_validation_errors %}
-      <div class="notice error alert alert-danger">
-        <h2>MM02 Validation Errors</h2>
-        <ul>
-          {% for error in characteristic_validation_errors %}
-          <li>{{ error }}</li>
-          {% endfor %}
-        </ul>
-      </div>
-      {% endif %}
-
-      {% if characteristic_run_error %}
-      <div class="notice error alert alert-danger">
-        <h2>MM02 Run Error</h2>
-        <p>{{ characteristic_run_error }}</p>
-      </div>
-      {% endif %}
+      <section class="upload-panel">
+        <h3>เพิ่ม task ใหม่</h3>
+        <form id="form-bom" data-kind="bom">
+          <div class="form-grid bom-grid">
+            <label>SAP Configure Excel
+              <input type="file" name="config_file" accept=".xlsx" required>
+            </label>
+            <label>BOM Data Excel
+              <input type="file" name="bom_file" accept=".xlsx" required>
+            </label>
+          </div>
+          <div class="form-footer">
+            <p class="form-hint">หยุดหลังจบกลุ่ม BOM ปัจจุบัน · ใช้ค่ารันจาก config ของงานนี้</p>
+            <div class="form-actions">
+              <button type="button" class="button secondary validate-button">ตรวจไฟล์</button>
+              <button type="submit" class="button primary add-button">＋ เพิ่มเข้าคิว</button>
+            </div>
+          </div>
+          <p class="form-notice notice" role="status" hidden></p>
+        </form>
+      </section>
+      <div class="task-list-heading"><h3>Tasks ของ SAP BOM Upload <span id="bom-count" class="count-badge">0</span></h3><span>MM02 และ BOM รันทีละ task</span></div>
+      <div id="bom-cards" class="task-list"></div>
+      <div id="bom-empty" class="empty-state"><span class="empty-icon">＋</span><h3>ยังไม่มีงาน BOM</h3><p>เพิ่มงานไว้ได้แม้กำลังรัน MM02<br>ระบบจะทำตามลำดับคิวรวม</p></div>
+      <button id="bom-more" class="button secondary more-button" hidden>ดูประวัติเพิ่ม</button>
     </section>
 
-    {% if result or characteristic_result %}
-    <section class="results-grid">
-      {% if result %}
-      <article class="panel result">
-        <div class="result-header">
-          <h2>Process Result</h2>
-          <a class="download-result btn btn-primary" href="/download/{{ download_name }}">Download Excel</a>
-        </div>
-        <div class="metrics">
-          <div><strong>{{ result.success_count }}</strong><span>Success</span></div>
-          <div><strong>{{ result.error_count }}</strong><span>Error</span></div>
-          <div><strong>{{ result.skipped_count }}</strong><span>Skipped</span></div>
-          <div><strong>{{ "Yes" if result.email_sent else "No" }}</strong><span>Email Sent</span></div>
-        </div>
-        <p class="muted">Log file: {{ log_name }}</p>
-      </article>
-      {% endif %}
-
-      {% if characteristic_result %}
-      <article class="panel result">
-        <div class="result-header">
-          <h2>MM02 Process Result</h2>
-          <a class="download-result btn btn-primary" href="/download/{{ characteristic_download_name }}">Download Excel</a>
-        </div>
-        <div class="metrics">
-          <div><strong>{{ characteristic_result.success_count }}</strong><span>Success</span></div>
-          <div><strong>{{ characteristic_result.error_count }}</strong><span>Error</span></div>
-          <div><strong>{{ characteristic_result.skipped_count }}</strong><span>Skipped</span></div>
-          <div><strong>{{ "Yes" if characteristic_result.email_sent else "No" }}</strong><span>Email Sent</span></div>
-        </div>
-        <p class="muted">Log file: {{ characteristic_log_name }}</p>
-      </article>
-      {% endif %}
-    </section>
-    {% endif %}
+    <footer class="app-footer">ผลครบทุกแถวอยู่ใน Excel · รายละเอียดบน card แสดงล่าสุดไม่เกิน 200 รายการ · ลบงานที่จบแล้วเพื่อคืนพื้นที่ได้</footer>
   </main>
 
-  <script>
-  (() => {
-    /* ── element refs ── */
-    const startBtn      = document.getElementById('mm02-start-btn');
-    const stopBtn       = document.getElementById('mm02-stop-btn');
-    const resetBtn      = document.getElementById('mm02-reset-btn');
-    const uploadPanel   = document.getElementById('mm02-upload-panel');
-    const progressPanel = document.getElementById('mm02-progress-panel');
-    const busyNotice    = document.getElementById('mm02-busy-notice');
-    const uploadErrors  = document.getElementById('mm02-upload-errors');
-    const errorList     = document.getElementById('mm02-upload-error-list');
-    const statusBadge   = document.getElementById('mm02-status-badge');
-    const progressBar   = document.getElementById('mm02-progress-bar');
-    const progressLabel = document.getElementById('mm02-progress-label');
-    const logBody       = document.getElementById('mm02-log-body');
-    const cntSuccess    = document.getElementById('mm02-cnt-success');
-    const cntError      = document.getElementById('mm02-cnt-error');
-    const cntSkipped    = document.getElementById('mm02-cnt-skipped');
-    const downloadLink  = document.getElementById('mm02-download-link');
-    const logFile       = document.getElementById('mm02-log-file');
-
-    let ws    = null;
-    let total = 0;
-
-    function setBadge(text, cls) {
-      statusBadge.textContent = text;
-      statusBadge.className   = 'mm02-badge mm02-badge--' + cls;
-      statusBadge.style.display = 'inline-flex';
-    }
-
-    function clearBadge() {
-      statusBadge.textContent = '';
-      statusBadge.style.display = 'none';
-    }
-
-    function addLogRow(row, material, status) {
-      const tr = document.createElement('tr');
-      const s  = (status || '').toLowerCase();
-      const cls = s === 'success'                          ? 'log-success'
-                : s.includes('error') || s === 'not found' ? 'log-error'
-                : s === 'skipped'                          ? 'log-skip'
-                : '';
-      tr.innerHTML = `<td>${row}</td><td>${material}</td><td class="${cls}">${status}</td>`;
-      logBody.prepend(tr);
-      /* Keep only the 5 most-recent rows in the DOM */
-      while (logBody.children.length > 5) logBody.removeChild(logBody.lastChild);
-    }
-
-    function showPhase2() {
-      uploadPanel.style.display   = 'none';
-      progressPanel.style.display = 'block';
-      busyNotice.style.display    = 'none';
-      uploadErrors.style.display  = 'none';
-    }
-
-    function resetToPhase1() {
-      if (ws) { try { ws.close(); } catch (_) {} ws = null; }
-      progressPanel.style.display = 'none';
-      uploadPanel.style.display   = 'block';
-      statusBadge.style.display   = 'none';
-      progressBar.style.width     = '0%';
-      progressLabel.textContent   = 'กำลังเริ่ม...';
-      logBody.innerHTML           = '';
-      cntSuccess.textContent = cntError.textContent = cntSkipped.textContent = '0';
-      downloadLink.style.display  = 'none';
-      resetBtn.style.display      = 'none';
-      stopBtn.style.display       = 'inline-flex';
-      stopBtn.disabled            = false;
-      total = 0;
-    }
-
-    /* ── Auto-fill row count & Validation State ── */
-    const charFileInput  = document.getElementById('mm02-char-file');
-    const configFileInput= document.getElementById('mm02-config-file');
-    const formatSelect   = document.getElementById('mm02-format');
-    const rowLimitInput  = document.getElementById('mm02-row-limit');
-    const validateBtn    = document.getElementById('mm02-validate-btn');
-
-    let isMM02Validated = false;
-    let isJobRunning    = false;
-
-    function updateStartBtnState() {
-      if (isJobRunning) {
-        startBtn.disabled = true;
-        startBtn.title    = 'MM02 กำลังรันอยู่';
-      } else if (!isMM02Validated) {
-        startBtn.disabled = true;
-        startBtn.title    = 'กรุณากด Validate ก่อนเริ่มกระบวนการ';
-      } else {
-        startBtn.disabled = false;
-        startBtn.title    = '';
-      }
-    }
-
-    function resetValidation(options = {}) {
-      isMM02Validated = false;
-      if (!isJobRunning && options.clearBadge !== false) setBadge('Validate ก่อนรัน', 'pending');
-      updateStartBtnState();
-    }
-
-    /* Reset validation state if user changes any file or format */
-    configFileInput.addEventListener('change', resetValidation);
-    charFileInput.addEventListener('change', () => { fetchRowCount(); resetValidation(); });
-    formatSelect.addEventListener('change', () => { fetchRowCount(); resetValidation(); });
-
-    async function fetchRowCount() {
-      const file = charFileInput.files[0];
-      if (!file) return;
-
-      /* 1. Try client-side SheetJS (instant) */
-      if (typeof XLSX !== 'undefined') {
-        try {
-          const buf = await file.arrayBuffer();
-          const wb  = XLSX.read(buf, { type: 'array' });
-          const ws  = wb.Sheets[wb.SheetNames[0]];
-          if (ws && ws['!ref']) {
-            const range = XLSX.utils.decode_range(ws['!ref']);
-            const count = Math.max(0, range.e.r);
-            if (count > 0) {
-              rowLimitInput.value       = count;
-              rowLimitInput.placeholder = `ทั้งหมด (${count} rows)`;
-              return;
-            }
-          }
-        } catch (_) {}
-      }
-
-      /* 2. Fallback to server endpoint /characteristic/count */
-      try {
-        const fd = new FormData();
-        fd.append('characteristic_file', file);
-        fd.append('format_name', formatSelect.value);
-        const res = await fetch('/characteristic/count', { method: 'POST', body: fd });
-        if (res.ok) {
-          const data = await res.json();
-          if (data.count !== undefined) {
-            rowLimitInput.value       = data.count;
-            rowLimitInput.placeholder = `ทั้งหมด (${data.count} rows)`;
-          }
-        }
-      } catch (_) {}
-    }
-
-    /* ── Validate MM02 (AJAX without page reload) ── */
-    validateBtn.addEventListener('click', async () => {
-      busyNotice.style.display   = 'none';
-      uploadErrors.style.display = 'none';
-
-      if (!configFileInput.files[0] || !charFileInput.files[0]) {
-        errorList.innerHTML = '<li>กรุณาเลือกไฟล์ Excel ทั้งสองไฟล์ให้ครบถ้วนก่อนกด Validate</li>';
-        uploadErrors.style.display = 'block';
-        setBadge('Validate ไม่ผ่าน', 'error');
-        resetValidation({ clearBadge: false });
-        return;
-      }
-
-      validateBtn.disabled = true;
-      validateBtn.textContent = 'กำลัง Validate...';
-      setBadge('กำลัง Validate...', 'connecting');
-
-      const formData = new FormData(document.getElementById('mm02-form'));
-      try {
-        const res = await fetch('/characteristic/validate', {
-          method: 'POST',
-          body: formData,
-          headers: { 'Accept': 'application/json' }
-        });
-        const data = await res.json();
-
-        if (data.ok) {
-          uploadErrors.style.display = 'none';
-          isMM02Validated = true;
-          updateStartBtnState();
-          setBadge('พร้อม Run', 'ready');
-        } else {
-          errorList.innerHTML = (data.errors || []).map(e => `<li>${e}</li>`).join('');
-          uploadErrors.style.display = 'block';
-          setBadge('Validate ไม่ผ่าน', 'error');
-          resetValidation({ clearBadge: false });
-        }
-      } catch (err) {
-        busyNotice.textContent   = '⚠️ Network error: ' + err.message;
-        busyNotice.style.display = 'block';
-        setBadge('Validate ไม่ผ่าน', 'error');
-        resetValidation({ clearBadge: false });
-      } finally {
-        validateBtn.disabled    = false;
-        validateBtn.textContent = 'Validate';
-      }
-    });
-
-    /* Initial state on page load */
-    setBadge('Validate ก่อนรัน', 'pending');
-    updateStartBtnState();
-
-    /* ── Start MM02 ── */
-    startBtn.addEventListener('click', async () => {
-      busyNotice.style.display   = 'none';
-      uploadErrors.style.display = 'none';
-
-      const formData = new FormData(document.getElementById('mm02-form'));
-      let res;
-      try {
-        res = await fetch('/characteristic/upload', { method: 'POST', body: formData });
-      } catch (err) {
-        busyNotice.textContent   = '⚠️ Network error: ' + err.message;
-        busyNotice.style.display = 'block';
-        return;
-      }
-
-      if (res.status === 409) {
-        const body = await res.json().catch(() => ({}));
-        busyNotice.textContent   = '⚠️ ' + (body.detail || 'มี MM02 รันอยู่ในขณะนี้');
-        busyNotice.style.display = 'block';
-        return;
-      }
-      if (res.status === 422) {
-        const body = await res.json().catch(() => ({ errors: [] }));
-        errorList.innerHTML        = (body.errors || []).map(e => `<li>${e}</li>`).join('');
-        uploadErrors.style.display = 'block';
-        return;
-      }
-      if (!res.ok) {
-        busyNotice.textContent   = '⚠️ เกิดข้อผิดพลาด (HTTP ' + res.status + ')';
-        busyNotice.style.display = 'block';
-        return;
-      }
-
-      const { job_id } = await res.json();
-      showPhase2();
-      setBadge('กำลังเชื่อมต่อ…', 'connecting');
-
-      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      ws = new WebSocket(`${proto}//${location.host}/ws/mm02/${job_id}`);
-
-      ws.onmessage = (event) => {
-        const data = JSON.parse(event.data);
-
-        if (data.type === 'status') {
-          /* State 1: Login / loading phase — before rows start */
-          progressLabel.textContent = data.message;
-          if (data.message.includes('Login SAP')) {
-            setBadge('กำลัง Login...', 'connecting');
-          } else if (data.message.includes('สำเร็จ')) {
-            setBadge('Login สำเร็จ ✓', 'connecting');
-          }
-
-        } else if (data.type === 'start') {
-          total = data.total || 0;
-          setBadge('กำลังรัน', 'running');
-          progressLabel.textContent = `0 / ${total} rows`;
-
-        } else if (data.type === 'progress') {
-          const done = (data.success || 0) + (data.error || 0) + (data.skipped || 0);
-          const pct  = total > 0 ? Math.round(done / total * 100) : 0;
-          progressBar.style.width   = pct + '%';
-          progressLabel.textContent = `${done} / ${total} rows (${pct}%)`;
-          cntSuccess.textContent    = data.success  || 0;
-          cntError.textContent      = data.error    || 0;
-          cntSkipped.textContent    = data.skipped  || 0;
-          addLogRow(data.row, data.material, data.status);
-
-        } else if (data.type === 'done') {
-          setBadge('เสร็จแล้ว ✓', 'done');
-          progressBar.style.width   = '100%';
-          progressLabel.textContent = `เสร็จสิ้น — ${data.success_count} success / ${data.error_count} error / ${data.skipped_count} skipped`;
-          cntSuccess.textContent    = data.success_count;
-          cntError.textContent      = data.error_count;
-          cntSkipped.textContent    = data.skipped_count;
-          downloadLink.href         = '/download/' + data.download_name;
-          downloadLink.style.display = 'inline-flex';
-          logFile.textContent       = 'Log: ' + data.log_name;
-          stopBtn.style.display     = 'none';
-          resetBtn.style.display    = 'inline-flex';
-
-        } else if (data.type === 'error') {
-          setBadge('เกิดข้อผิดพลาด', 'error');
-          progressLabel.textContent = '⚠️ ' + (data.message || 'Unknown error');
-          stopBtn.style.display     = 'none';
-          resetBtn.style.display    = 'inline-flex';
-        }
-      };
-
-      ws.onclose = () => {
-        if (statusBadge.className.includes('running') || statusBadge.className.includes('connecting')) {
-          setBadge('หยุดแล้ว', 'stopped');
-          stopBtn.style.display  = 'none';
-          resetBtn.style.display = 'inline-flex';
-        }
-      };
-
-      ws.onerror = () => {
-        setBadge('Connection error', 'error');
-        stopBtn.style.display  = 'none';
-        resetBtn.style.display = 'inline-flex';
-      };
-    });
-
-    /* ── Stop ── */
-    stopBtn.addEventListener('click', () => {
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send('stop');
-        setBadge('กำลังหยุด…', 'stopping');
-        stopBtn.disabled = true;
-      }
-    });
-
-    /* ── New Run ── */
-    resetBtn.addEventListener('click', resetToPhase1);
-
-    /* ── Global status WebSocket (replaces polling) ── */
-    const globalBanner = document.getElementById('mm02-global-banner');
-    let isOwner = false;
-
-    function connectStatusWs() {
-      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const sws   = new WebSocket(`${proto}//${location.host}/ws/mm02/status`);
-
-      sws.onmessage = (event) => {
-        const data = JSON.parse(event.data);
-        isJobRunning = !!data.running;
-        if (isJobRunning && !isOwner) {
-          globalBanner.style.display = 'flex';
-        } else {
-          globalBanner.style.display = 'none';
-        }
-        updateStartBtnState();
-      };
-
-      /* Auto-reconnect after 3 s if connection drops */
-      sws.onclose = () => setTimeout(connectStatusWs, 3000);
-      sws.onerror = () => sws.close();
-    }
-
-    connectStatusWs();
-
-    /* Mark this browser as owner when it starts a job */
-    startBtn.addEventListener('click', () => { isOwner = true; }, { capture: true });
-    /* Clear owner flag when returning to Phase 1 */
-    resetBtn.addEventListener('click', () => { isOwner = false; }, { capture: true });
-  })();
-  </script>
+  <template id="task-template">
+    <article class="task-card">
+      <header class="task-header">
+        <div class="task-heading"><span class="task-type"></span><h3 class="task-filename"></h3><p class="task-meta"></p></div>
+        <span class="task-state"></span>
+      </header>
+      <div class="task-body">
+        <div class="progress-heading"><span class="progress-text"></span><span class="progress-percent"></span></div>
+        <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="progress-fill"></div></div>
+        <div class="counters"><span class="counter success">Success <strong data-counter="success">0</strong></span><span class="counter error">Error <strong data-counter="error">0</strong></span><span class="counter skipped">Skipped <strong data-counter="skipped">0</strong></span></div>
+        <p class="task-message"></p>
+        <details class="task-details">
+          <summary>รายละเอียดรายการ <span>Row · Material · Status</span></summary>
+          <div class="table-wrap"><table><thead><tr><th>Row</th><th>Material</th><th>Status</th></tr></thead><tbody></tbody></table></div>
+          <p class="details-note">แสดงล่าสุดไม่เกิน 200 รายการ ผลครบอยู่ใน Excel</p>
+        </details>
+        <div class="task-actions">
+          <a class="button primary result-link" hidden>↓ Download Excel</a>
+          <a class="button secondary log-link" hidden>↓ Log</a>
+          <button class="button danger stop-button" hidden>หยุด</button>
+          <button class="button text-button delete-button" hidden>ลบงานและไฟล์</button>
+        </div>
+      </div>
+    </article>
+  </template>
 </body>
 </html>

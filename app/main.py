@@ -1,410 +1,255 @@
 from __future__ import annotations
 
 import asyncio
-import threading
+import shutil
+import tempfile
+from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 from uuid import uuid4
 
-from fastapi import FastAPI, File, Form, Request, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app.characteristic_process import run_characteristic_process, validate_characteristic_files
+from app.bom_reader import load_bom
+from app.characteristic_process import read_logon_config
 from app.characteristic_reader import load_characteristics
-from app.runner import run_process, validate_files
-
+from app.config_reader import read_config
+from app.task_queue import TaskQueue
+from app.task_store import DETAIL_LIMIT
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-UPLOAD_DIR = BASE_DIR / "uploads"
-OUTPUT_DIR = BASE_DIR / "outputs"
-
-# ── MM02 concurrency guard ────────────────────────────────────────────────────
-# SAP GUI scripting uses a single session on this VM — only one MM02 job
-# may run at a time. Upload endpoint rejects with HTTP 409 if lock is held.
-_mm02_lock = asyncio.Lock()
-_mm02_stop_event = threading.Event()
-_mm02_jobs: dict[str, dict] = {}   # job_id → {config_path, characteristic_path, …}
-_status_connections: set[WebSocket] = set()   # browsers watching the status banner
-# ─────────────────────────────────────────────────────────────────────────────
-
-app = FastAPI(title="SAP BOM Upload")
-app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
-templates = Jinja2Templates(directory=BASE_DIR / "templates")
+FORMATS = {"paper", "vendor", "country_region", "melamine_color"}
 
 
-def _save_upload(upload: UploadFile, prefix: str) -> Path:
-    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    suffix = Path(upload.filename or "").suffix or ".xlsx"
-    path = UPLOAD_DIR / f"{prefix}_{uuid4().hex}{suffix}"
-    with path.open("wb") as file:
-        file.write(upload.file.read())
-    return path
+def _write_upload(upload: UploadFile, destination: Path):
+    if Path(upload.filename or "").suffix.lower() != ".xlsx":
+        raise ValueError("กรุณาใช้ไฟล์ Excel .xlsx")
+    with destination.open("wb") as output:
+        shutil.copyfileobj(upload.file, output, length=1024 * 1024)
 
 
-@app.get("/", response_class=HTMLResponse)
-async def index(request: Request):
-    return templates.TemplateResponse("index.html", {"request": request})
-
-
-@app.post("/validate", response_class=HTMLResponse)
-async def validate(request: Request, config_file: UploadFile = File(...), bom_file: UploadFile = File(...)):
-    config_path = _save_upload(config_file, "config")
-    bom_path = _save_upload(bom_file, "bom")
-    errors = validate_files(config_path, bom_path)
-    return templates.TemplateResponse(
-        "index.html",
-        {
-            "request": request,
-            "validation_errors": errors,
-            "validation_ok": not errors,
-        },
-    )
-
-
-@app.post("/run", response_class=HTMLResponse)
-async def run(request: Request, config_file: UploadFile = File(...), bom_file: UploadFile = File(...)):
-    config_path = _save_upload(config_file, "config")
-    bom_path = _save_upload(bom_file, "bom")
-    errors = validate_files(config_path, bom_path)
+def _validate_inputs(kind, config_path, source_path, format_name="paper", row_limit=None):
+    if row_limit is not None and row_limit < 1:
+        raise ValueError("Row limit ต้องมากกว่า 0")
+    if kind == "mm02":
+        if format_name not in FORMATS:
+            raise ValueError("Update format ไม่ถูกต้อง")
+        read_logon_config(config_path)
+        items = load_characteristics(source_path, limit=row_limit, format_name=format_name)
+        if not items:
+            raise ValueError("ไม่พบข้อมูลในไฟล์")
+        return len(items)
+    read_config(config_path)
+    groups, errors = load_bom(source_path)
     if errors:
-        return templates.TemplateResponse(
-            "index.html",
-            {"request": request, "validation_errors": errors, "validation_ok": False},
-        )
-
-    try:
-        result = run_process(config_path, bom_path, BASE_DIR)
-        return templates.TemplateResponse(
-            "index.html",
-            {
-                "request": request,
-                "result": result,
-                "download_name": result.output_path.name,
-                "log_name": result.log_path.name,
-            },
-        )
-    except Exception as exc:
-        return templates.TemplateResponse(
-            "index.html",
-            {"request": request, "run_error": str(exc)},
-            status_code=500,
-        )
+        raise ValueError("; ".join(errors))
+    if not groups:
+        raise ValueError("ไม่พบข้อมูล BOM ในไฟล์")
+    return len(groups)
 
 
-@app.post("/characteristic/validate")
-async def validate_characteristic(
-    request: Request,
-    format_name: str = Form("paper"),
-    row_limit: int | None = Form(None),
-    config_file: UploadFile = File(...),
-    characteristic_file: UploadFile = File(...),
-):
-    config_path = _save_upload(config_file, "config")
-    characteristic_path = _save_upload(characteristic_file, "characteristic")
-    errors = validate_characteristic_files(
-        config_path,
-        characteristic_path,
-        format_name=format_name,
-        row_limit=row_limit,
-    )
-    if "application/json" in request.headers.get("accept", "") or request.headers.get("x-requested-with") == "XMLHttpRequest":
-        return JSONResponse({"ok": not errors, "errors": errors})
-
-    return templates.TemplateResponse(
-        "index.html",
-        {
-            "request": request,
-            "characteristic_validation_errors": errors,
-            "characteristic_validation_ok": not errors,
-            "characteristic_format": format_name,
-            "characteristic_row_limit": row_limit,
-        },
-    )
+def _public_task(task):
+    data = {key: value for key, value in task.items() if key not in {"output_name", "log_name"}}
+    data["result_url"] = f"/api/tasks/{task['id']}/download/result" if task["output_name"] else None
+    data["log_url"] = f"/api/tasks/{task['id']}/download/log" if task["log_name"] else None
+    return data
 
 
-@app.post("/characteristic/run", response_class=HTMLResponse)
-async def run_characteristic(
-    request: Request,
-    format_name: str = Form("paper"),
-    row_limit: int = Form(5),
-    config_file: UploadFile = File(...),
-    characteristic_file: UploadFile = File(...),
-):
-    config_path = _save_upload(config_file, "config")
-    characteristic_path = _save_upload(characteristic_file, "characteristic")
-    errors = validate_characteristic_files(
-        config_path,
-        characteristic_path,
-        format_name=format_name,
-        row_limit=row_limit,
-    )
-    if errors:
-        return templates.TemplateResponse(
-            "index.html",
-            {
-                "request": request,
-                "characteristic_validation_errors": errors,
-                "characteristic_validation_ok": False,
-                "characteristic_format": format_name,
-                "characteristic_row_limit": row_limit,
-            },
-        )
+def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
+    service = queue or TaskQueue(base_dir)
 
-    try:
-        CHARACTERISTIC_STOP_EVENT.clear()
-        result = await asyncio.to_thread(
-            run_characteristic_process,
-            config_path,
-            characteristic_path,
-            BASE_DIR,
-            format_name,
-            CHARACTERISTIC_STOP_EVENT,
-            row_limit,
-        )
-        return templates.TemplateResponse(
-            "index.html",
-            {
-                "request": request,
-                "characteristic_result": result,
-                "characteristic_download_name": result.output_path.name,
-                "characteristic_log_name": result.log_path.name,
-                "characteristic_format": format_name,
-                "characteristic_row_limit": row_limit,
-            },
-        )
-    except Exception as exc:
-        return templates.TemplateResponse(
-            "index.html",
-            {
-                "request": request,
-                "characteristic_run_error": str(exc),
-                "characteristic_format": format_name,
-                "characteristic_row_limit": row_limit,
-            },
-            status_code=500,
-        )
-
-
-@app.post("/characteristic/stop", response_class=HTMLResponse)
-async def stop_characteristic(request: Request):
-    _mm02_stop_event.set()
-    return templates.TemplateResponse(
-        "index.html",
-        {
-            "request": request,
-            "characteristic_stop_notice": "Stop requested. MM02 will stop after the current material finishes.",
-        },
-    )
-
-
-@app.get("/download/{file_name}")
-async def download(file_name: str):
-    path = OUTPUT_DIR / file_name
-    return FileResponse(path, filename=file_name)
-
-
-@app.get("/examples/{file_name}")
-async def examples(file_name: str):
-    path = BASE_DIR / "examples" / file_name
-    return FileResponse(path, filename=file_name)
-
-
-@app.get("/mm02/status")
-async def mm02_status():
-    """Poll this endpoint to check if an MM02 job is currently running."""
-    return {"running": _mm02_lock.locked()}
-
-
-@app.post("/characteristic/count")
-async def count_characteristic_rows(
-    characteristic_file: UploadFile = File(...),
-    format_name: str = Form("paper"),
-):
-    """Count available data rows in an uploaded characteristic Excel file."""
-    tmp_path = _save_upload(characteristic_file, "characteristic_preview")
-    try:
-        items = load_characteristics(tmp_path, limit=None, format_name=format_name)
-        return {"count": len(items)}
-    except Exception as exc:
-        return JSONResponse(status_code=422, content={"error": str(exc)})
-    finally:
+    @asynccontextmanager
+    async def lifespan(application):
+        service.start()
         try:
-            tmp_path.unlink(missing_ok=True)
+            yield
+        finally:
+            await asyncio.to_thread(service.close)
+
+    application = FastAPI(title="SAP Task Queue", lifespan=lifespan)
+    application.state.task_queue = service
+    application.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
+    templates = Jinja2Templates(directory=BASE_DIR / "templates")
+
+    @application.get("/", response_class=HTMLResponse)
+    async def index(request: Request):
+        return templates.TemplateResponse(request=request, name="index.html", context={})
+
+    def prepare_task(kind, config_file, source_file, format_name, row_limit):
+        task_id = uuid4().hex
+        directory = service.task_dir(task_id)
+        directory.mkdir(parents=True)
+        try:
+            _write_upload(config_file, directory / "config.xlsx")
+            _write_upload(source_file, directory / "source.xlsx")
+            total = _validate_inputs(kind, directory / "config.xlsx", directory / "source.xlsx", format_name, row_limit)
+            return service.enqueue(task_id, kind, format_name,
+                                   Path(source_file.filename or "data.xlsx").name[:256], row_limit, total)
         except Exception:
-            pass
+            # This directory was just created for an upload that was never queued.
+            if service.store.get(task_id) is None and directory.exists():
+                shutil.rmtree(directory)
+            raise
 
-
-# ── MM02 WebSocket endpoints ───────────────────────────────────────────────────
-
-
-async def _broadcast_mm02_status(running: bool) -> None:
-    """Push running-state change to every connected status watcher."""
-    dead: set[WebSocket] = set()
-    for ws in list(_status_connections):
+    async def enqueue(kind, config_file, source_file, format_name, row_limit):
         try:
-            await ws.send_json({"running": running})
-        except Exception:
-            dead.add(ws)
-    _status_connections.difference_update(dead)
+            task = await asyncio.to_thread(prepare_task, kind, config_file, source_file, format_name, row_limit)
+            return {"task": _public_task(task), "job_id": task["id"]}
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
+    @application.post("/api/tasks/mm02", status_code=201)
+    @application.post("/characteristic/upload", status_code=201)
+    @application.post("/characteristic/run", status_code=201)
+    async def add_mm02(
+        config_file: UploadFile = File(...), characteristic_file: UploadFile = File(...),
+        format_name: str = Form("paper"), row_limit: int | None = Form(None),
+    ):
+        return await enqueue("mm02", config_file, characteristic_file, format_name, row_limit)
 
-@app.websocket("/ws/mm02/status")
-async def ws_mm02_status(websocket: WebSocket):
-    """Push-based MM02 status channel. Replaces polling.
+    @application.post("/api/tasks/bom", status_code=201)
+    @application.post("/run", status_code=201)
+    async def add_bom(config_file: UploadFile = File(...), bom_file: UploadFile = File(...)):
+        return await enqueue("bom", config_file, bom_file, "bom", None)
 
-    Sends {running: bool} immediately on connect, then again whenever
-    the MM02 job starts or finishes.
-    Keeps the connection alive with a heartbeat every 30 s.
-    """
-    await websocket.accept()
-    _status_connections.add(websocket)
-    try:
-        await websocket.send_json({"running": _mm02_lock.locked()})
-        while True:
-            try:
-                # Wait for a client message (or disconnect). Re-send status as heartbeat.
-                await asyncio.wait_for(websocket.receive_text(), timeout=30.0)
-            except asyncio.TimeoutError:
-                await websocket.send_json({"running": _mm02_lock.locked()})
-    except (WebSocketDisconnect, Exception):
-        pass
-    finally:
-        _status_connections.discard(websocket)
-
-
-@app.post("/characteristic/upload")
-async def upload_characteristic(
-    format_name: str = Form("paper"),
-    row_limit: int | None = Form(None),
-    config_file: UploadFile = File(...),
-    characteristic_file: UploadFile = File(...),
-):
-    """Phase-1: validate files and create a job_id. Returns HTTP 409 if a job is already running."""
-    if _mm02_lock.locked():
-        return JSONResponse(
-            status_code=409,
-            content={"detail": "มี MM02 กำลังรันอยู่ กรุณารอจนเสร็จหรือกด Stop แล้วลองใหม่"},
-        )
-    config_path = _save_upload(config_file, "config")
-    characteristic_path = _save_upload(characteristic_file, "characteristic")
-    errors = validate_characteristic_files(
-        config_path, characteristic_path,
-        format_name=format_name, row_limit=row_limit,
-    )
-    if errors:
-        return JSONResponse(status_code=422, content={"errors": errors})
-    job_id = uuid4().hex
-    _mm02_jobs[job_id] = {
-        "config_path": config_path,
-        "characteristic_path": characteristic_path,
-        "format_name": format_name,
-        "row_limit": row_limit,
-    }
-    return {"job_id": job_id}
-
-
-@app.websocket("/ws/mm02/{job_id}")
-async def ws_mm02(websocket: WebSocket, job_id: str):
-    """Phase-2: stream MM02 progress over WebSocket.
-
-    Messages sent to client:
-      {type: 'start',    total, format}
-      {type: 'progress', row, material, status, success, error, skipped}
-      {type: 'done',     success_count, error_count, skipped_count, download_name, log_name}
-      {type: 'error',    message}
-
-    Messages received from client:
-      'stop'  — request graceful stop after current row
-    """
-    await websocket.accept()
-
-    job = _mm02_jobs.get(job_id)
-    if not job:
-        await websocket.send_json({"type": "error", "message": "Job not found or expired"})
-        await websocket.close()
-        return
-
-    if _mm02_lock.locked():
-        await websocket.send_json({"type": "error", "message": "มี MM02 กำลังรันอยู่"})
-        await websocket.close()
-        return
-
-    loop = asyncio.get_running_loop()
-    ws_alive = True
-
-    def safe_send(data: dict) -> None:
-        """Thread-safe fire-and-forget send to the WebSocket."""
-        if ws_alive:
-            try:
-                asyncio.run_coroutine_threadsafe(websocket.send_json(data), loop)
-            except Exception:
-                pass
-
-    result = None
-    exc_caught = None
-
-    async with _mm02_lock:
-        _mm02_stop_event.clear()
-        await _broadcast_mm02_status(True)   # ← notify all status watchers
-
-        process_task = asyncio.create_task(
-            asyncio.to_thread(
-                run_characteristic_process,
-                job["config_path"],
-                job["characteristic_path"],
-                BASE_DIR,
-                job["format_name"],
-                _mm02_stop_event,
-                job["row_limit"],
-                safe_send,
-            )
-        )
-
-        # Listen for client messages while process runs in the background thread.
-        while not process_task.done():
-            try:
-                text = await asyncio.wait_for(websocket.receive_text(), timeout=1.0)
-                if text == "stop":
-                    _mm02_stop_event.set()
-            except asyncio.TimeoutError:
-                continue
-            except (WebSocketDisconnect, Exception):
-                ws_alive = False
-                break
-
-        # Always wait for the process to finish (protects SAP from mid-session abort).
+    async def validate_upload(kind, config_file, source_file, format_name, row_limit):
+        preview_root = service.root / "previews"
+        preview_root.mkdir(parents=True, exist_ok=True)
+        def validate():
+            with tempfile.TemporaryDirectory(dir=preview_root) as temporary:
+                directory = Path(temporary)
+                _write_upload(config_file, directory / "config.xlsx")
+                _write_upload(source_file, directory / "source.xlsx")
+                return _validate_inputs(kind, directory / "config.xlsx", directory / "source.xlsx", format_name, row_limit)
         try:
-            result = await process_task
+            total = await asyncio.to_thread(validate)
+            return {"ok": True, "total": total, "errors": []}
         except Exception as exc:
-            exc_caught = exc
+            return {"ok": False, "errors": [str(exc)]}
 
-        _mm02_jobs.pop(job_id, None)
-    # ── lock released here ──
-    await _broadcast_mm02_status(False)      # ← notify all status watchers
+    @application.post("/characteristic/validate")
+    async def validate_mm02(
+        config_file: UploadFile = File(...), characteristic_file: UploadFile = File(...),
+        format_name: str = Form("paper"), row_limit: int | None = Form(None),
+    ):
+        return await validate_upload("mm02", config_file, characteristic_file, format_name, row_limit)
 
-    if not ws_alive:
-        return
+    @application.post("/validate")
+    async def validate_bom(config_file: UploadFile = File(...), bom_file: UploadFile = File(...)):
+        return await validate_upload("bom", config_file, bom_file, "bom", None)
 
-    if exc_caught is not None:
+    @application.post("/characteristic/count")
+    async def count_mm02(characteristic_file: UploadFile = File(...), format_name: str = Form("paper")):
+        preview_root = service.root / "previews"
+        preview_root.mkdir(parents=True, exist_ok=True)
+        def count():
+            if format_name not in FORMATS:
+                raise ValueError("Update format ไม่ถูกต้อง")
+            with tempfile.TemporaryDirectory(dir=preview_root) as temporary:
+                path = Path(temporary) / "source.xlsx"
+                _write_upload(characteristic_file, path)
+                return len(load_characteristics(path, limit=None, format_name=format_name))
         try:
-            await websocket.send_json({"type": "error", "message": str(exc_caught)})
-        except Exception:
-            pass
-    elif result is not None:
+            return {"count": await asyncio.to_thread(count)}
+        except Exception as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @application.get("/api/tasks")
+    async def tasks(kind: Literal["mm02", "bom"] = "mm02", before: int | None = None,
+                    limit: int = Query(20, ge=1, le=100)):
+        snapshot = await asyncio.to_thread(service.store.snapshot, kind, before, limit)
+        snapshot["tasks"] = [_public_task(task) for task in snapshot["tasks"]]
+        snapshot["deleted_ids"] = list(service.deleted_ids)
+        return snapshot
+
+    def require_task(task_id):
+        task = service.store.get(task_id)
+        if task is None:
+            raise HTTPException(404, "ไม่พบ task")
+        return task
+
+    @application.get("/api/tasks/{task_id}")
+    async def task(task_id: str):
+        return _public_task(require_task(task_id))
+
+    @application.get("/api/tasks/{task_id}/rows")
+    async def rows(task_id: str):
+        require_task(task_id)
+        return {"rows": await asyncio.to_thread(service.store.rows, task_id), "limit": DETAIL_LIMIT}
+
+    @application.post("/api/tasks/{task_id}/stop")
+    async def stop(task_id: str):
+        require_task(task_id)
+        return {"task": _public_task(await asyncio.to_thread(service.stop, task_id))}
+
+    @application.post("/characteristic/stop")
+    async def stop_legacy(job_id: str = Form(...)):
+        return await stop(job_id)
+
+    @application.delete("/api/tasks/{task_id}")
+    async def delete(task_id: str):
+        require_task(task_id)
         try:
-            await websocket.send_json({
-                "type": "done",
-                "success_count": result.success_count,
-                "error_count": result.error_count,
-                "skipped_count": result.skipped_count,
-                "download_name": result.output_path.name,
-                "log_name": result.log_path.name,
-            })
-        except Exception:
+            await asyncio.to_thread(service.delete, task_id)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return {"ok": True}
+
+    @application.post("/api/queue/{action}")
+    async def control_queue(action: Literal["pause", "resume"]):
+        await asyncio.to_thread(service.pause, action == "pause")
+        return {"ok": True}
+
+    @application.get("/api/tasks/{task_id}/download/{artifact}")
+    async def download_task(task_id: str, artifact: Literal["result", "log"]):
+        task = require_task(task_id)
+        name = task["output_name" if artifact == "result" else "log_name"]
+        if not name:
+            raise HTTPException(404, "ยังไม่มีไฟล์ผล")
+        directory = service.task_dir(task_id)
+        path = (directory / name).resolve()
+        if not path.is_relative_to(directory) or not path.is_file():
+            raise HTTPException(404, "ไม่พบไฟล์ผล")
+        filename = f"{Path(task['filename']).stem[:120]}_{task_id[:8]}_result.xlsx" if artifact == "result" else f"task_{task_id[:8]}.log"
+        return FileResponse(path, filename=filename)
+
+    @application.get("/download/{file_name}")
+    async def download_legacy(file_name: str):
+        directory = (base_dir / "outputs").resolve()
+        path = (directory / file_name).resolve()
+        if path.parent != directory or not path.is_file():
+            raise HTTPException(404, "ไม่พบไฟล์")
+        return FileResponse(path, filename=path.name)
+
+    @application.get("/examples/{file_name}")
+    async def examples(file_name: str):
+        directory = (BASE_DIR / "examples").resolve()
+        path = (directory / file_name).resolve()
+        if path.parent != directory or not path.is_file():
+            raise HTTPException(404, "ไม่พบ template")
+        return FileResponse(path, filename=path.name)
+
+    @application.websocket("/ws/tasks")
+    async def events(websocket: WebSocket):
+        await websocket.accept()
+        last_version = -1
+        try:
+            while True:
+                version = service.version
+                if version != last_version:
+                    await websocket.send_json({"type": "changed", "version": version})
+                    last_version = version
+                try:
+                    await asyncio.wait_for(websocket.receive_text(), timeout=1)
+                except asyncio.TimeoutError:
+                    pass
+        except (WebSocketDisconnect, RuntimeError):
             pass
 
-    try:
-        await websocket.close()
-    except Exception:
-        pass
+    return application
+
+
+app = create_app()
