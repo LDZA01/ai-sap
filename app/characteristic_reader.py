@@ -77,7 +77,9 @@ def _resolve_columns(sheet, format_name: str) -> CharacteristicColumns:
     expected_value_header = {
         "paper": "Paper",
         "vendor": "Vendor code",
+        "raw_paper_vendor": "Vendor code",
         "country_region": "Country code",
+        "raw_paper_country": "Country code",
         "melamine_color": "Melamine Color",
     }.get(format_name, "Paper")
 

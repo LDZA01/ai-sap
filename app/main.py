@@ -22,7 +22,7 @@ from app.task_queue import TaskQueue
 from app.task_store import DETAIL_PAGE_SIZE
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-FORMATS = {"paper", "vendor", "country_region", "melamine_color"}
+FORMATS = {"paper", "vendor", "raw_paper_vendor", "raw_paper_country", "country_region", "melamine_color"}
 
 
 def _write_upload(upload: UploadFile, destination: Path):

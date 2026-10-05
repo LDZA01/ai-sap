@@ -1,8 +1,8 @@
 'use strict';
 
 (() => {
-  const formats = {paper: 'Paper Y/N', vendor: 'Vendor', country_region: 'Country/Region Key', melamine_color: 'Melamine Color', bom: 'SAP BOM Upload'};
-  const columns = {paper: 'Paper', vendor: 'Vendor code', country_region: 'Country code', melamine_color: 'Melamine Color'};
+  const formats = {paper: 'Paper Y/N', vendor: 'Vendor', raw_paper_vendor: 'Raw Paper Vendor', raw_paper_country: 'Raw Paper Country', country_region: 'Country/Region Key', melamine_color: 'Melamine Color', bom: 'SAP BOM Upload'};
+  const columns = {paper: 'Paper', vendor: 'Vendor code', raw_paper_vendor: 'Vendor code', raw_paper_country: 'Country code', country_region: 'Country code', melamine_color: 'Melamine Color'};
   const stateLabels = {queued: 'รอคิว', running: 'กำลังทำ', stopping: 'กำลังหยุด…', completed: 'เสร็จแล้ว', stopped: 'หยุดแล้ว', cancelled: 'ยกเลิกแล้ว', failed: 'เกิดข้อผิดพลาด', interrupted: 'งานถูกขัดจังหวะ'};
   const activeStates = new Set(['queued', 'running', 'stopping']);
   const cards = {mm02: new Map(), bom: new Map()};
