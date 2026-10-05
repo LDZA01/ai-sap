@@ -18,11 +18,18 @@ from app.bom_reader import load_bom
 from app.characteristic_process import read_logon_config
 from app.characteristic_reader import load_characteristics
 from app.config_reader import read_config
+from app.info_record_reader import INFO_RECORD_FORMAT, load_info_records
 from app.task_queue import TaskQueue
 from app.task_store import DETAIL_PAGE_SIZE
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-FORMATS = {"paper", "vendor", "raw_paper_vendor", "raw_paper_country", "country_region", "melamine_color"}
+FORMATS = {"paper", "vendor", "raw_paper_vendor", "raw_paper_country", "country_region", "melamine_color", INFO_RECORD_FORMAT}
+
+
+def _load_update_rows(path, format_name, row_limit=None):
+    if format_name == INFO_RECORD_FORMAT:
+        return load_info_records(path, limit=row_limit)
+    return load_characteristics(path, limit=row_limit, format_name=format_name)
 
 
 def _write_upload(upload: UploadFile, destination: Path):
@@ -39,7 +46,7 @@ def _validate_inputs(kind, config_path, source_path, format_name="paper", row_li
         if format_name not in FORMATS:
             raise ValueError("Update format ไม่ถูกต้อง")
         read_logon_config(config_path)
-        items = load_characteristics(source_path, limit=row_limit, format_name=format_name)
+        items = _load_update_rows(source_path, format_name, row_limit)
         if not items:
             raise ValueError("ไม่พบข้อมูลในไฟล์")
         return len(items)
@@ -159,7 +166,7 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
             with tempfile.TemporaryDirectory(dir=preview_root) as temporary:
                 path = Path(temporary) / "source.xlsx"
                 _write_upload(characteristic_file, path)
-                return len(load_characteristics(path, limit=None, format_name=format_name))
+                return len(_load_update_rows(path, format_name))
         try:
             return {"count": await asyncio.to_thread(count)}
         except Exception as exc:

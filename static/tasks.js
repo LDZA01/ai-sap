@@ -1,8 +1,8 @@
 'use strict';
 
 (() => {
-  const formats = {paper: 'Paper Y/N', vendor: 'Vendor', raw_paper_vendor: 'Raw Paper Vendor', raw_paper_country: 'Raw Paper Country', country_region: 'Country/Region Key', melamine_color: 'Melamine Color', bom: 'SAP BOM Upload'};
-  const columns = {paper: 'Paper', vendor: 'Vendor code', raw_paper_vendor: 'Vendor code', raw_paper_country: 'Country code', country_region: 'Country code', melamine_color: 'Melamine Color'};
+  const formats = {paper: 'Paper Y/N', vendor: 'Vendor', raw_paper_vendor: 'Raw Paper Vendor', raw_paper_country: 'Raw Paper Country', country_region: 'Country/Region Key', melamine_color: 'Melamine Color', info_record_tolerance: 'Info Record - Tolerance · ME12', bom: 'SAP BOM Upload'};
+  const columns = {paper: 'Paper', vendor: 'Vendor code', raw_paper_vendor: 'Vendor code', raw_paper_country: 'Country code', country_region: 'Country code', melamine_color: 'Melamine Color', info_record_tolerance: 'Info Rec., Material, Supplier, POrg, Plnt, New Overdel. Tol., New Underdel. Tol.'};
   const stateLabels = {queued: 'รอคิว', running: 'กำลังทำ', stopping: 'กำลังหยุด…', completed: 'เสร็จแล้ว', stopped: 'หยุดแล้ว', cancelled: 'ยกเลิกแล้ว', failed: 'เกิดข้อผิดพลาด', interrupted: 'งานถูกขัดจังหวะ'};
   const activeStates = new Set(['queued', 'running', 'stopping']);
   const cards = {mm02: new Map(), bom: new Map()};
@@ -153,7 +153,17 @@
 
     function updateColumns() {
       if (kind === 'mm02') {
-        document.getElementById('mm02-columns').textContent = 'คอลัมน์: Item, ' + columns[form.elements.format_name.value] + ', Status';
+        const format = form.elements.format_name.value;
+        const isInfoRecord = format === 'info_record_tolerance';
+        document.getElementById('mm02-columns').textContent = isInfoRecord
+          ? 'คอลัมน์: ' + columns[format] + ' · ระบบเพิ่ม Status ในไฟล์ผลลัพธ์ให้'
+          : 'คอลัมน์: Item, ' + columns[format] + ', Status';
+        document.getElementById('update-title').textContent = isInfoRecord ? 'Info Record - Tolerance' : 'Characteristic Update';
+        document.getElementById('update-transaction').textContent = isInfoRecord ? 'ME12' : 'MM02';
+        document.getElementById('update-file-label').textContent = isInfoRecord ? 'Info Record Excel' : 'Characteristic Excel';
+        document.getElementById('update-description').textContent = isInfoRecord
+          ? 'ค้นหาด้วย Info Rec., Material, Supplier, POrg และ Plnt แล้วอัปเดต tolerance สองค่า'
+          : 'อัปเดตค่า classification จาก Excel เพิ่มงาน type เดิมเข้าคิวได้ระหว่างรัน';
       }
     }
 
@@ -193,6 +203,7 @@
       queueMicrotask(updateColumns);
     });
     updateButtons();
+    updateColumns();
 
     validateButton.addEventListener('click', async () => {
       if (validating || submitting) return;
@@ -262,7 +273,7 @@
 
   function updateQueue(queue) {
     document.getElementById('queue-title').textContent = queue.paused ? 'พักคิวอยู่' : queue.running ? 'กำลังทำงาน · รออีก ' + queue.waiting + ' tasks' : queue.waiting ? 'กำลังเตรียมงานถัดไป · รอ ' + queue.waiting + ' tasks' : 'คิวพร้อมรับงาน';
-    document.getElementById('queue-subtitle').textContent = queue.paused ? (queue.running ? 'งานปัจจุบันทำต่อ งานถัดไปรอจนกดเริ่มคิว' : 'เพิ่ม task ได้ และกดเริ่มคิวเมื่อพร้อม') : 'MM02 และ BOM ใช้คิวเดียวกัน เรียงตามลำดับที่เพิ่ม';
+    document.getElementById('queue-subtitle').textContent = queue.paused ? (queue.running ? 'งานปัจจุบันทำต่อ งานถัดไปรอจนกดเริ่มคิว' : 'เพิ่ม task ได้ และกดเริ่มคิวเมื่อพร้อม') : 'MM02, ME12 และ BOM ใช้คิวเดียวกัน เรียงตามลำดับที่เพิ่ม';
     document.getElementById('queue-pause').hidden = queue.paused;
     document.getElementById('queue-resume').hidden = !queue.paused;
     document.getElementById('queue-dot').classList.toggle('paused', queue.paused);

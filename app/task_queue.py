@@ -9,6 +9,8 @@ from dataclasses import replace
 from pathlib import Path
 
 from app.characteristic_process import run_characteristic_process
+from app.info_record_process import run_info_record_process
+from app.info_record_reader import INFO_RECORD_FORMAT
 from app.models import RunResult
 from app.runner import run_process
 from app.task_store import ACTIVE_STATES, TaskStore
@@ -160,6 +162,12 @@ class TaskQueue:
             if stop.is_set():
                 return RunResult(directory / "missing.xlsx", directory / "missing.log", 0, 0, 0, False, stopped=True)
             if task["kind"] == "mm02":
+                if task["format_name"] == INFO_RECORD_FORMAT:
+                    return run_info_record_process(
+                        directory / "config.xlsx", directory / "source.xlsx", directory,
+                        stop_event=stop, row_limit=task["row_limit"],
+                        progress_callback=progress, artifact_dir=directory,
+                    )
                 return run_characteristic_process(
                     directory / "config.xlsx", directory / "source.xlsx", directory,
                     format_name=task["format_name"], stop_event=stop,

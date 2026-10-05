@@ -4,14 +4,14 @@ Python web app for reading Excel files and creating SAP BOM data through SAP GUI
 
 ## Task queue
 
-The web UI has separate **Characteristic Update (MM02)** and **SAP BOM Upload (CS01)** tabs.
+The web UI has separate **Characteristic Update (MM02 / ME12)** and **SAP BOM Upload (CS01)** tabs.
 Both use one shared FIFO queue on the Windows SAP desktop. Tasks of the same format can be
 added repeatedly while another task is running. Each task has its own files, progress,
 stop request and result download.
 
 Both tabs show one full-width task card per row, grouped into **Running**, **Queued** and
 **Finished** sections with counts. Running includes tasks that are stopping; queued tasks
-keep FIFO order and show their position in the shared MM02/BOM queue. Finished includes
+keep FIFO order and show their position in the shared MM02/ME12/BOM queue. Finished includes
 completed, stopped, cancelled, failed and interrupted tasks, with newer task numbers first.
 Completed tasks with row errors use an amber status so they are easy to distinguish from
 fully successful tasks. History counts refer to the cards currently loaded; older finished
@@ -30,6 +30,7 @@ expanded row details as they move between sections during live updates.
 - **Pause queue** lets the current task finish and holds subsequent tasks.
 - **Stop task** finishes the current material (MM02) or entire BOM group (CS01), saves partial
   results and proceeds to the next task. Cancelling a waiting task never touches SAP.
+  ME12 finishes the current Info Record row before stopping.
 - Classification errors use the existing MM02 recovery behavior. Failed reset or a fatal
   SAP error stops the task and pauses the queue. Check SAP and the result before resuming.
 - Refreshing or closing the browser does not stop the worker. After an unexpected server
@@ -43,6 +44,46 @@ initialization; existing GUI selectors and material/BOM entry steps are unchange
 Each web process starts its own queue service, so additional Uvicorn workers are rejected
 by the lock. `--workers 1` refers to the web server process count, not the number of tasks
 you can enqueue; it is explicit even though one worker is normally Uvicorn's default.
+
+### Info Record - Tolerance (ME12)
+
+Select **Info Record - Tolerance** in the first tab's Update Format dropdown. This uses
+the same SAP Logon Config Excel, mandatory validation, editable Row Limit, FIFO queue,
+task cards, stop/cancel, row history and downloads as the other row-based updates.
+It runs a separate ME12 reader, runner and process; it never enters MM02 Classification.
+Existing SQLite databases and task history work without a schema migration or new package.
+
+The active worksheet must contain these seven headers in its first ten rows:
+
+| Excel header | SAP field / purpose |
+| --- | --- |
+| `Info Rec.` | `EINA-INFNR` (lookup) |
+| `Material` | `EINA-MATNR` (lookup) |
+| `Supplier` | `EINA-LIFNR` (lookup) |
+| `POrg` | `EINE-EKORG` (lookup) |
+| `Plnt` | `EINE-WERKS` (lookup) |
+| `New Overdel. Tol.` | `EINE-UEBTO` (new overdelivery tolerance) |
+| `New Underdel. Tol.` | `EINE-UNTTO` (new underdelivery tolerance) |
+
+All five lookup values and both new tolerances are required on every non-empty data row.
+Tolerance values must be finite non-negative numbers: `0` is written to SAP; a blank
+does not mean zero. Numeric Excel percentage cells and text such as `5%` are converted to
+SAP percentage points (`5`). Validation reports malformed input with its Excel row number.
+Identifiers stored as text keep leading zeros; numeric integer identifiers do not gain
+`.0`, and simple zero-padded number formats are preserved when read.
+
+`Status` is optional in the input. The result copy appends it after the existing columns
+when absent, without overwriting the seven input columns. Existing `Success` rows are
+skipped; other rows are processed individually without grouping repeated Materials or
+Info Records (POrg/Plnt may differ). Output files use the `_me12_result.xlsx` suffix.
+
+The SAP sequence follows the supplied `ME12.vbs`: enter ME12, fill Supplier, Material,
+POrg, Plnt and Info Record, Enter, press toolbar button 7, fill underdelivery then
+overdelivery, and save with `sendVKey(11)`. Save must return an SAP success message.
+An ordinary row error is saved in `Status`, then processing continues after a verified
+ME12 reset. Failed reset, fatal SAP connection errors or an unconfirmed save halt the
+task and pause the shared queue for review. Recovery cancels dialogs rather than
+confirming an unknown popup. Excel and logs are saved in the task's existing directory.
 
 ### Storage
 
