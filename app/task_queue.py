@@ -11,6 +11,8 @@ from pathlib import Path
 from app.characteristic_process import run_characteristic_process
 from app.info_record_process import run_info_record_process
 from app.info_record_reader import INFO_RECORD_FORMAT
+from app.min_max_stock_process import run_min_max_stock_process
+from app.min_max_stock_reader import MIN_MAX_STOCK_FORMAT
 from app.models import RunResult
 from app.runner import run_process
 from app.task_store import ACTIVE_STATES, TaskStore
@@ -162,6 +164,12 @@ class TaskQueue:
             if stop.is_set():
                 return RunResult(directory / "missing.xlsx", directory / "missing.log", 0, 0, 0, False, stopped=True)
             if task["kind"] == "mm02":
+                if task["format_name"] == MIN_MAX_STOCK_FORMAT:
+                    return run_min_max_stock_process(
+                        directory / "config.xlsx", directory / "source.xlsx", directory,
+                        stop_event=stop, row_limit=task["row_limit"],
+                        progress_callback=progress, artifact_dir=directory,
+                    )
                 if task["format_name"] == INFO_RECORD_FORMAT:
                     return run_info_record_process(
                         directory / "config.xlsx", directory / "source.xlsx", directory,

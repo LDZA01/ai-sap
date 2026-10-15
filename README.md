@@ -87,6 +87,39 @@ ME12 reset. Failed reset, fatal SAP connection errors or an unconfirmed save hal
 task and pause the shared queue for review. Recovery cancels dialogs rather than
 confirming an unknown popup. Excel and logs are saved in the task's existing directory.
 
+### Min-Max Stock (MM02)
+
+Select **Min-Max Stock** in the Characteristic Update dropdown. Use the same SAP Logon
+Config Excel as the existing updates. The active data sheet must contain `Material`,
+`Min`, and `Max` headers in its first ten rows, matching the supplied Min Max Stock workbook.
+All three values are required on each non-empty row. Min and Max accept finite,
+non-negative numeric quantities, including zero; blanks are not treated as zero.
+Material identifiers use the existing identifier normalization, preserving text and
+simple zero-padded integer formats. Repeated Materials are processed as separate rows.
+
+The runner follows `edit_min_max_stock.vbs` in this order:
+
+1. Start `/nMM02`, fill Material and press Enter.
+2. Select absolute view row **5**, focus `txtMSICHTAUSW-DYTXT[0,5]`, then continue.
+3. Fill Plant **PDL1** and continue. Plant is fixed to the supplied script, not read from Excel.
+4. Fill **Min first** in the recorded `txtMARC-MINBE` field.
+5. Fill **Max second** in the recorded `txtMARC-MABST` field, focus Max and save with `sendVKey(11)`.
+
+The complete field paths are in `app/mm02_min_max_stock_runner.py`. This separate runner
+uses the recorded stock view and fields, independently of the Classification runners.
+The form description and task card identify Plant PDL1.
+
+Validation, automatic Row Limit fill, editable run limit, FIFO queue, live task cards,
+stop/cancel, row history and result/log downloads use the existing workflow. The result
+copy adds `Status` after existing columns if absent; the three source columns are preserved.
+Each row outcome is saved to Excel and reported to the existing queue. Input rows marked
+`Success` are skipped. Output workbooks use the `_min_max_stock_result.xlsx` suffix.
+
+An ordinary row error continues to the next row after a verified MM02 reset. A fatal SAP
+error, failed reset, pending dialog after Save or missing save confirmation halts the task
+and pauses the queue. Stop requests finish the current Material before stopping, preserving
+partial results. SQLite schema, existing readers/runners and dependencies are unchanged.
+
 ### Storage
 
 `data/tasks.sqlite3` stores indexed task metadata and **all row outcomes until the task is
