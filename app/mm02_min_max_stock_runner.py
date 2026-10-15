@@ -6,15 +6,16 @@ from app.min_max_stock_reader import MinMaxStockItem
 from app.sap_gui import SapGuiClient, SapMessage
 
 
-# Keep the selected view and field IDs from edit_min_max_stock.vbs.
-VIEW_ROW = 5
+# Keep the field IDs from edit_min_max_stock.vbs; locate the view by its name.
+VIEW_NAME = "MRP 1"
 SAVE_TIMEOUT = 5.0
 MAX_SAVE_ATTEMPTS = 2
 REORDER_POINT_NOTICE = "reorder point considered only with reorder point or time-phased planning"
 FIELD_IDS = {
     "material": "wnd[0]/usr/ctxtRMMG1-MATNR",
     "view_table": "wnd[1]/usr/tblSAPLMGMMTC_VIEW",
-    "view_text": "wnd[1]/usr/tblSAPLMGMMTC_VIEW/txtMSICHTAUSW-DYTXT[0,5]",
+    "view_text": "wnd[1]/usr/tblSAPLMGMMTC_VIEW/txtMSICHTAUSW-DYTXT[0,{row}]",
+    "deselect_views": "wnd[1]/tbar[0]/btn[19]",
     "continue": "wnd[1]/tbar[0]/btn[0]",
     "plant": "wnd[1]/usr/ctxtRMMG1-WERKS",
     "tabs": "wnd[0]/usr/tabsTABSPR1",
@@ -49,6 +50,49 @@ class Mm02MinMaxStockRunner:
     @staticmethod
     def _normalise_text(text: str) -> str:
         return " ".join(str(text or "").split()).casefold()
+
+    def _select_stock_view(self) -> None:
+        """Clear previous selections and select only the exact MRP 1 view."""
+        started = time.monotonic()
+        session = self.sap.session
+        # Verified on the actual MM02 popup: Deselect All (Shift+F7).
+        session.findById(FIELD_IDS["deselect_views"]).Press()
+        table = session.findById(FIELD_IDS["view_table"])
+        if int(table.VerticalScrollbar.Position) != 0:
+            table.VerticalScrollbar.Position = 0
+            table = session.findById(FIELD_IDS["view_table"])
+        expected = self._normalise_text(VIEW_NAME)
+        seen = set()
+        scanned = 0
+        while True:
+            first = int(table.VerticalScrollbar.Position)
+            if first in seen:
+                break
+            seen.add(first)
+            visible_rows = min(int(table.VisibleRowCount), int(table.RowCount) - first)
+            for visible in range(visible_rows):
+                cell = session.findById(FIELD_IDS["view_text"].format(row=visible))
+                scanned += 1
+                if self._normalise_text(cell.Text) != expected:
+                    continue
+                target = first + visible
+                row = table.GetAbsoluteRow(target)
+                row.Selected = True
+                cell.SetFocus()
+                cell.CaretPosition = 0
+                if not row.Selected or self._normalise_text(cell.Text) != expected:
+                    raise MinMaxStockRowError("Could not verify View MRP 1 selection")
+                self.log.info("Selected only MM02 MRP 1 view at absolute row %s; scanned=%s elapsed=%.3fs",
+                              target, scanned, time.monotonic() - started)
+                return
+            scrollbar = table.VerticalScrollbar
+            following = min(first + visible_rows, int(scrollbar.Maximum))
+            if following <= first:
+                break
+            scrollbar.Position = following
+            # SAP can clamp/adjust the scroll position and recreate the control.
+            table = session.findById(FIELD_IDS["view_table"])
+        raise MinMaxStockRowError("Cannot find View MRP 1 in MM02 view selection")
 
     def _wait_for_save_result(self, item: MinMaxStockItem, attempt: int) -> tuple[SapMessage, bool]:
         """Return (message, known_notice_pending); S alone does not prove a save."""
@@ -135,10 +179,7 @@ class Mm02MinMaxStockRunner:
         self._check_status("Find Material")
 
         self._stage(item, "select_stock_view")
-        session.findById(FIELD_IDS["view_table"]).GetAbsoluteRow(VIEW_ROW).Selected = True
-        view_text = session.findById(FIELD_IDS["view_text"])
-        view_text.SetFocus()
-        view_text.CaretPosition = 0
+        self._select_stock_view()
         session.findById(FIELD_IDS["continue"]).Press()
         time.sleep(1)
         self._check_status("Select Stock View")

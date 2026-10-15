@@ -102,7 +102,14 @@ Missing or blank Plant values fail file validation; no default Plant is substitu
 The runner follows `edit_min_max_stock.vbs` in this order:
 
 1. Start `/nMM02`, fill Material and press Enter.
-2. Select absolute view row **5**, focus `txtMSICHTAUSW-DYTXT[0,5]`, then continue.
+2. Press SAP's **Deselect All** (`wnd[1]/tbar[0]/btn[19]`), then find the exact **MRP 1**
+   view name (ignoring case and extra whitespace). Select its row selector and verify
+   selection before pressing **Continue** (`wnd[1]/tbar[0]/btn[0]`). Search stops as soon
+   as MRP 1 is found; scroll only when needed, using the actual position and a fresh table
+   reference. No fixed wait is added. Missing or unverifiable MRP 1 causes a row error.
+   The selection log records the absolute row, rows scanned and elapsed seconds.
+   View text is read through the recorded `txtMSICHTAUSW-DYTXT[0,row]` control ID;
+   this popup rejects `GetCell` with SAP error 613 on the observed system.
 3. Fill Plant from the current Excel row and continue using the recorded Plant field.
 4. Fill **Min first** in the recorded `txtMARC-MINBE` field.
 5. Fill **Max second** in the recorded `txtMARC-MABST` field, focus Max and save with `sendVKey(11)`.
@@ -120,7 +127,7 @@ its attempt, message type, message class/number and text. Save completion waits 
 seconds for a ready screen instead of treating status `S` alone as completion.
 
 The complete field paths are in `app/mm02_min_max_stock_runner.py`. This separate runner
-uses the recorded stock view and fields, independently of the Classification runners.
+uses the named stock view and recorded fields, independently of the Classification runners.
 The form lists the required Plant column; the live progress message and stage logs identify each row's Plant.
 
 Validation, automatic Row Limit fill, editable run limit, FIFO queue, live task cards,
