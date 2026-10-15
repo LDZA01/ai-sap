@@ -11,13 +11,14 @@ from app.info_record_reader import _identifier
 
 
 MIN_MAX_STOCK_FORMAT = "min_max_stock"
-REQUIRED_HEADERS = ("Material", "Min", "Max")
+REQUIRED_HEADERS = ("Material", "Plant", "Min", "Max")
 
 
 @dataclass
 class MinMaxStockItem:
     row_number: int
     material: str
+    plant: str
     minimum: str
     maximum: str
     error: str = ""
@@ -83,9 +84,13 @@ def load_min_max_stock(path: Path, limit: int | None = None) -> list[MinMaxStock
             material = _identifier(cells["Material"])
             if not material:
                 raise ValueError(f"Row {row_number}: Material is blank")
+            plant = _identifier(cells["Plant"])
+            if not plant:
+                raise ValueError(f"Row {row_number}: Plant is blank")
             items.append(MinMaxStockItem(
                 row_number=row_number,
                 material=material,
+                plant=plant,
                 minimum=_quantity(cells["Min"], "Min", row_number),
                 maximum=_quantity(cells["Max"], "Max", row_number),
                 error=_text(row[header.status_column - 1].value) if "Status" in header.columns else "",

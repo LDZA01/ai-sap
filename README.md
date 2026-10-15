@@ -91,17 +91,19 @@ confirming an unknown popup. Excel and logs are saved in the task's existing dir
 
 Select **Min-Max Stock** in the Characteristic Update dropdown. Use the same SAP Logon
 Config Excel as the existing updates. The active data sheet must contain `Material`,
-`Min`, and `Max` headers in its first ten rows, matching the supplied Min Max Stock workbook.
-All three values are required on each non-empty row. Min and Max accept finite,
+`Plant`, `Min`, and `Max` headers in its first ten rows, matching the supplied Min Max Stock workbook.
+All four values are required on each non-empty row. Min and Max accept finite,
 non-negative numeric quantities, including zero; blanks are not treated as zero.
 Material identifiers use the existing identifier normalization, preserving text and
-simple zero-padded integer formats. Repeated Materials are processed as separate rows.
+simple zero-padded integer formats. Plant uses the same identifier normalization.
+Repeated Materials, including the same Material at different Plants, are processed as separate rows.
+Missing or blank Plant values fail file validation; no default Plant is substituted.
 
 The runner follows `edit_min_max_stock.vbs` in this order:
 
 1. Start `/nMM02`, fill Material and press Enter.
 2. Select absolute view row **5**, focus `txtMSICHTAUSW-DYTXT[0,5]`, then continue.
-3. Fill Plant **PDL1** and continue. Plant is fixed to the supplied script, not read from Excel.
+3. Fill Plant from the current Excel row and continue using the recorded Plant field.
 4. Fill **Min first** in the recorded `txtMARC-MINBE` field.
 5. Fill **Max second** in the recorded `txtMARC-MABST` field, focus Max and save with `sendVKey(11)`.
 
@@ -119,11 +121,11 @@ seconds for a ready screen instead of treating status `S` alone as completion.
 
 The complete field paths are in `app/mm02_min_max_stock_runner.py`. This separate runner
 uses the recorded stock view and fields, independently of the Classification runners.
-The form description and task card identify Plant PDL1.
+The form lists the required Plant column; the live progress message and stage logs identify each row's Plant.
 
 Validation, automatic Row Limit fill, editable run limit, FIFO queue, live task cards,
 stop/cancel, row history and result/log downloads use the existing workflow. The result
-copy adds `Status` after existing columns if absent; the three source columns are preserved.
+copy adds `Status` after existing columns if absent; the four source columns are preserved.
 Each row outcome is saved to Excel and reported to the existing queue. Input rows marked
 `Success` are skipped. Output workbooks use the `_min_max_stock_result.xlsx` suffix.
 

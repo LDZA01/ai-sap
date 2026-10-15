@@ -7,7 +7,7 @@ from threading import Event
 
 from app.characteristic_process import ProgressCallback, _is_fatal_sap_error, _notify, read_logon_config
 from app.min_max_stock_reader import MIN_MAX_STOCK_FORMAT, MinMaxStockStatusWriter, load_min_max_stock
-from app.mm02_min_max_stock_runner import PLANT, MinMaxStockSaveUnconfirmedError, Mm02MinMaxStockRunner
+from app.mm02_min_max_stock_runner import MinMaxStockSaveUnconfirmedError, Mm02MinMaxStockRunner
 from app.models import RunResult
 from app.runner import close_logger, setup_logger
 from app.sap_gui import SapGuiClient
@@ -40,7 +40,7 @@ def run_min_max_stock_process(
     try:
         writer = MinMaxStockStatusWriter(output_path)
         writer.save()
-        logger.info("Start Min-Max Stock update. plant=%s rows=%s", PLANT, len(items))
+        logger.info("Start Min-Max Stock update. plants=from Excel rows=%s", len(items))
         _notify(progress_callback, {"type": "start", "total": len(items), "format": MIN_MAX_STOCK_FORMAT})
         if stop_event is not None and stop_event.is_set():
             stopped = True
@@ -68,7 +68,7 @@ def run_min_max_stock_process(
                     _notify(progress_callback, {
                         "type": "status",
                         "message": f"Min-Max Stock แถว {item.row_number} · Material {item.material}"
-                                   f" · Plant {PLANT} · Min {item.minimum} · Max {item.maximum}",
+                                   f" · Plant {item.plant} · Min {item.minimum} · Max {item.maximum}",
                     })
                     message = runner.update_item(item)
                     item.error = "Success"

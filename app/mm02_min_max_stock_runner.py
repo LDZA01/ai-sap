@@ -6,8 +6,7 @@ from app.min_max_stock_reader import MinMaxStockItem
 from app.sap_gui import SapGuiClient, SapMessage
 
 
-# Keep the selected view, plant and field IDs from edit_min_max_stock.vbs.
-PLANT = "PDL1"
+# Keep the selected view and field IDs from edit_min_max_stock.vbs.
 VIEW_ROW = 5
 SAVE_TIMEOUT = 5.0
 MAX_SAVE_ATTEMPTS = 2
@@ -38,7 +37,7 @@ class Mm02MinMaxStockRunner:
         self.log = log
 
     def _stage(self, item: MinMaxStockItem, stage: str) -> None:
-        self.log.info("Row %s material=%s plant=%s stage=%s", item.row_number, item.material, PLANT, stage)
+        self.log.info("Row %s material=%s plant=%s stage=%s", item.row_number, item.material, item.plant, stage)
         self.sap.dismiss_scripting_warning()
 
     def _check_status(self, stage: str) -> SapMessage:
@@ -146,8 +145,8 @@ class Mm02MinMaxStockRunner:
 
         self._stage(item, "set_plant")
         plant = session.findById(FIELD_IDS["plant"])
-        plant.Text = PLANT
-        plant.CaretPosition = len(PLANT)
+        plant.Text = item.plant
+        plant.CaretPosition = len(item.plant)
         session.findById(FIELD_IDS["continue"]).Press()
         time.sleep(1)
         self._check_status("Set Plant")
