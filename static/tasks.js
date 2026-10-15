@@ -5,6 +5,7 @@
   const columns = {paper: 'Paper', vendor: 'Vendor code', raw_paper_vendor: 'Vendor code', raw_paper_country: 'Country code', edgeband_vendor: 'Vendor code', country_region: 'Country code', melamine_color: 'Melamine Color', info_record_tolerance: 'Info Rec., Material, Supplier, POrg, Plnt, New Overdel. Tol., New Underdel. Tol.'};
   const stateLabels = {queued: 'รอคิว', running: 'กำลังทำ', stopping: 'กำลังหยุด…', completed: 'เสร็จแล้ว', stopped: 'หยุดแล้ว', cancelled: 'ยกเลิกแล้ว', failed: 'เกิดข้อผิดพลาด', interrupted: 'งานถูกขัดจังหวะ'};
   const activeStates = new Set(['queued', 'running', 'stopping']);
+  const tabHashes = {mm02: '#updates', bom: '#bom'};
   const cards = {mm02: new Map(), bom: new Map()};
   const historyCursor = {mm02: null, bom: null};
   const historyLoaded = {mm02: false, bom: false};
@@ -124,7 +125,8 @@
     });
     document.getElementById('panel-mm02').hidden = kind !== 'mm02';
     document.getElementById('panel-bom').hidden = kind !== 'bom';
-    if (location.hash !== '#' + kind) history.replaceState(null, '', '#' + kind);
+    const hash = tabHashes[kind];
+    if (location.hash !== hash) history.replaceState(null, '', hash);
   }
 
   document.querySelectorAll('[data-tab]').forEach(button => {
@@ -137,8 +139,12 @@
       }
     });
   });
-  window.addEventListener('hashchange', () => selectTab(location.hash === '#bom' ? 'bom' : 'mm02'));
-  selectTab(location.hash === '#bom' ? 'bom' : 'mm02');
+  function selectTabFromHash() {
+    // The first tab covers MM02 and ME12; legacy #mm02 links also open it.
+    selectTab(location.hash === tabHashes.bom ? 'bom' : 'mm02');
+  }
+  window.addEventListener('hashchange', selectTabFromHash);
+  selectTabFromHash();
 
   document.querySelectorAll('form[data-kind]').forEach(form => {
     const kind = form.dataset.kind;

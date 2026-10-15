@@ -5,6 +5,8 @@ Python web app for reading Excel files and creating SAP BOM data through SAP GUI
 ## Task queue
 
 The web UI has separate **Characteristic Update (MM02 / ME12)** and **SAP BOM Upload (CS01)** tabs.
+The first tab uses `#updates` in the URL; existing `#mm02` links open that tab and
+automatically change to `#updates`. The BOM tab uses `#bom`.
 Both use one shared FIFO queue on the Windows SAP desktop. Tasks of the same format can be
 added repeatedly while another task is running. Each task has its own files, progress,
 stop request and result download.
