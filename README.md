@@ -105,6 +105,18 @@ The runner follows `edit_min_max_stock.vbs` in this order:
 4. Fill **Min first** in the recorded `txtMARC-MINBE` field.
 5. Fill **Max second** in the recorded `txtMARC-MABST` field, focus Max and save with `sendVKey(11)`.
 
+Save is confirmed only when SAP reports status `S` and returns to the editable Material
+entry screen, with no pending dialog or material-data tab strip. A green status icon on
+MRP 1 alone is not counted as Success. For the specific notice **"Reorder point considered
+only with reorder point or time-phased planning"**, the runner permits one additional
+Save only while the same MRP 1 screen and both editable Min/Max fields remain present.
+It rechecks the screen before that second Save and never re-enters the quantities.
+There are at most two Save commands per row. Other notices, pending dialogs, an uncertain
+save or the same notice after the second Save halt the task and pause the queue. Explicit
+SAP errors retain the existing row-error/reset behavior. Each Save result is logged with
+its attempt, message type, message class/number and text. Save completion waits up to five
+seconds for a ready screen instead of treating status `S` alone as completion.
+
 The complete field paths are in `app/mm02_min_max_stock_runner.py`. This separate runner
 uses the recorded stock view and fields, independently of the Classification runners.
 The form description and task card identify Plant PDL1.
