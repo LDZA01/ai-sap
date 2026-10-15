@@ -9,12 +9,16 @@ from app.sap_gui import SapGuiClient, SapMessage
 # Keep the selected view, plant and field IDs from edit_min_max_stock.vbs.
 PLANT = "PDL1"
 VIEW_ROW = 5
+SAVE_TIMEOUT = 5.0
+MAX_SAVE_ATTEMPTS = 2
+REORDER_POINT_NOTICE = "reorder point considered only with reorder point or time-phased planning"
 FIELD_IDS = {
     "material": "wnd[0]/usr/ctxtRMMG1-MATNR",
     "view_table": "wnd[1]/usr/tblSAPLMGMMTC_VIEW",
     "view_text": "wnd[1]/usr/tblSAPLMGMMTC_VIEW/txtMSICHTAUSW-DYTXT[0,5]",
     "continue": "wnd[1]/tbar[0]/btn[0]",
     "plant": "wnd[1]/usr/ctxtRMMG1-WERKS",
+    "tabs": "wnd[0]/usr/tabsTABSPR1",
     "minimum": "wnd[0]/usr/tabsTABSPR1/tabpSP12/ssubTABFRA1:SAPLMGMM:2000/subSUB3:/SAPAPO/SAPLPPDS_MAT_ENH:0001/txtMARC-MINBE",
     "maximum": "wnd[0]/usr/tabsTABSPR1/tabpSP12/ssubTABFRA1:SAPLMGMM:2000/subSUB4:SAPLMGD1:2483/txtMARC-MABST",
 }
@@ -42,6 +46,81 @@ class Mm02MinMaxStockRunner:
         if message.status in {"E", "A"}:
             raise MinMaxStockRowError(f"{stage}: {message.message or message.result or 'SAP returned an error'}")
         return message
+
+    @staticmethod
+    def _normalise_text(text: str) -> str:
+        return " ".join(str(text or "").split()).casefold()
+
+    def _wait_for_save_result(self, item: MinMaxStockItem, attempt: int) -> tuple[SapMessage, bool]:
+        """Return (message, known_notice_pending); S alone does not prove a save."""
+        session = self.sap.session
+        deadline = time.monotonic() + SAVE_TIMEOUT
+        last_signature = None
+        last_result = "SAP is still busy"
+        while True:
+            if not session.Busy:
+                if session.findById("wnd[1]", False) is not None:
+                    raise MinMaxStockSaveUnconfirmedError("SAP dialog remains open after Min-Max Stock save")
+                message = self.sap.status_bar()
+                bar = session.findById("wnd[0]/sbar")
+                number = str(getattr(bar, "MessageNumber", "") or "")
+                code = (message.result + " " + number).strip() or "(unknown)"
+                signature = (message.status, code, message.message)
+                last_result = f"status={message.status or '(empty)'} code={code}: {message.message}"
+                if signature != last_signature:
+                    self.log.info("Row %s save attempt=%s %s", item.row_number, attempt, last_result)
+                    last_signature = signature
+                if message.status in {"E", "A"}:
+                    raise MinMaxStockRowError(f"Save Min-Max Stock rejected: {last_result}")
+
+                tabs = session.findById(FIELD_IDS["tabs"], False)
+                if tabs is None:
+                    material = session.findById(FIELD_IDS["material"], False)
+                    if message.status == "S" and material is not None and material.Changeable:
+                        self.log.info("Row %s save confirmed: returned to the Material entry screen", item.row_number)
+                        return message, False
+
+                known_notice = self._normalise_text(message.message) == REORDER_POINT_NOTICE
+                if known_notice and message.status in {"S", "W", "I"}:
+                    tab_name = str(getattr(tabs.SelectedTab, "Text", "") or "") if tabs is not None else ""
+                    if self._normalise_text(tab_name).replace(" ", "") != "mrp1":
+                        raise MinMaxStockSaveUnconfirmedError("Reorder-point notice shown outside MRP 1; Save was not repeated")
+                    controls = [session.findById(FIELD_IDS[name], False) for name in ("minimum", "maximum")]
+                    if any(control is None or not control.Changeable for control in controls):
+                        raise MinMaxStockSaveUnconfirmedError("Reorder-point notice shown without both editable Min/Max fields")
+                    return message, True
+
+                if message.status in {"W", "I"}:
+                    raise MinMaxStockSaveUnconfirmedError(f"Unrecognised SAP notice after Save: {last_result}")
+            if time.monotonic() >= deadline:
+                raise MinMaxStockSaveUnconfirmedError(
+                    f"Save did not return to the Material entry screen within {SAVE_TIMEOUT:g}s; {last_result}"
+                )
+            time.sleep(0.05)
+
+    def _save_item(self, item: MinMaxStockItem) -> SapMessage:
+        for attempt in range(1, MAX_SAVE_ATTEMPTS + 1):
+            self._stage(item, f"save_attempt_{attempt}")
+            try:
+                if attempt > 1:
+                    # Recheck immediately before another Save; the first may have completed meanwhile.
+                    message, pending = self._wait_for_save_result(item, attempt - 1)
+                    if not pending:
+                        return message
+                self.sap.session.findById("wnd[0]").sendVKey(11)
+                message, pending = self._wait_for_save_result(item, attempt)
+            except (MinMaxStockRowError, MinMaxStockSaveUnconfirmedError):
+                raise
+            except Exception as exc:
+                raise MinMaxStockSaveUnconfirmedError(f"Min-Max Stock save was not confirmed: {exc}") from exc
+            if not pending:
+                return message
+            if attempt < MAX_SAVE_ATTEMPTS:
+                self.log.warning("Row %s received the known reorder-point notice on MRP 1; confirming with one more Save",
+                                 item.row_number)
+        raise MinMaxStockSaveUnconfirmedError(
+            f"Reorder-point notice remains after {MAX_SAVE_ATTEMPTS} Save attempts; save was not confirmed"
+        )
 
     def update_item(self, item: MinMaxStockItem) -> SapMessage:
         self._stage(item, "enter_mm02")
@@ -81,23 +160,7 @@ class Mm02MinMaxStockRunner:
         maximum.CaretPosition = len(item.maximum)
         self.log.info("Row %s new Min=%s Max=%s", item.row_number, item.minimum, item.maximum)
 
-        self._stage(item, "save")
-        try:
-            session.findById("wnd[0]").sendVKey(11)
-            time.sleep(1)
-            self._stage(item, "read_save_status")
-            if session.findById("wnd[1]", False) is not None:
-                raise RuntimeError("SAP dialog remains open after Min-Max Stock save")
-            message = self._check_status("Save Min-Max Stock")
-        except MinMaxStockRowError:
-            raise
-        except Exception as exc:
-            raise MinMaxStockSaveUnconfirmedError(f"Min-Max Stock save was not confirmed: {exc}") from exc
-        if message.status != "S":
-            raise MinMaxStockSaveUnconfirmedError(
-                "Min-Max Stock save was not confirmed: " + (message.message or message.result or "no SAP success message")
-            )
-        return message
+        return self._save_item(item)
 
     def reset_to_mm02(self) -> None:
         if self.sap.session is None:
