@@ -80,6 +80,7 @@ def _resolve_columns(sheet, format_name: str) -> CharacteristicColumns:
         "raw_paper_vendor": "Vendor code",
         "country_region": "Country code",
         "raw_paper_country": "Country code",
+        "edgeband_vendor": "Vendor code",
         "melamine_color": "Melamine Color",
     }.get(format_name, "Paper")
 

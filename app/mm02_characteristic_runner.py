@@ -78,6 +78,8 @@ class Mm02CharacteristicRunner:
             self._set_vendor_value(item.value)
         elif format_name == "raw_paper_vendor":
             self._set_raw_paper_vendor_value(item.value)
+        elif format_name == "edgeband_vendor":
+            self._set_edgeband_vendor_value(item.value)
         elif format_name == "raw_paper_country":
             self._set_raw_paper_country_value(item.value)
         elif format_name == "country_region":
@@ -571,6 +573,40 @@ class Mm02CharacteristicRunner:
 
         raise RuntimeError(
             "Cannot open value help for characteristic field: Raw Paper Country"
+        )
+
+    def _set_edgeband_vendor_value(self, value: str) -> None:
+        vendor_code = value.strip()
+        if not vendor_code:
+            self.log.info("Skip blank value for Edgeband Vendor")
+            return
+
+        visible_row = 8
+        try:
+            value_id = (
+                f"{FIELD_IDS['characteristic_table']}/"
+                f"{FIELD_IDS['characteristic_value'].format(row=visible_row)}"
+            )
+            value_cell = self.sap.session.findById(value_id)
+            value_cell.SetFocus()
+            try:
+                value_cell.CaretPosition = 0
+            except Exception:
+                pass
+            self._open_value_help_from_screen()
+            self._search_and_select_value_help(vendor_code)
+            return
+        except Exception as exc:
+            if self._is_fatal_sap_error(exc):
+                raise
+            self.log.warning(
+                "Could not set Edgeband Vendor at visible_row=%s: %s",
+                visible_row,
+                exc,
+            )
+
+        raise RuntimeError(
+            "Cannot open value help for characteristic field: Edgeband Vendor"
         )
 
     def _search_and_select_value_help(self, search_text: str) -> None:
