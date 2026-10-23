@@ -223,34 +223,51 @@ class Mm02CharacteristicRunner:
 
     def _set_country_region_value(self, value: str) -> None:
         country_code = self._normalize_country_code(value)
-        table = self.sap.session.findById(FIELD_IDS["characteristic_table"])
-        candidates = [
-            (19, 0),
-        ]
-
-        for scroll_position, visible_row in candidates:
-            try:
-                table.VerticalScrollbar.Position = scroll_position
-                time.sleep(0.3)
-                self.log.info(
-                    "Opening Country/Region Key value help at scroll=%s visible_row=%s",
-                    scroll_position,
-                    visible_row,
-                )
+        session = self.sap.session
+        table_id = FIELD_IDS["characteristic_table"]
+        table = session.findById(table_id)
+        expected = "country/region key"
+        # Inspect the current page first, then search from the top if necessary.
+        positions = [None, 0]
+        seen = set()
+        while positions:
+            requested = positions.pop(0)
+            if requested is not None and int(table.VerticalScrollbar.Position) != requested:
+                table.VerticalScrollbar.Position = requested
+                table = session.findById(table_id)  # Scrolling can recreate the table.
+            first = int(table.VerticalScrollbar.Position)
+            if first in seen:
+                continue
+            seen.add(first)
+            visible_rows = int(table.VisibleRowCount)
+            for visible_row in range(visible_rows):
+                # The observed SAP screen uses ctxt; other layouts can use txt.
+                name_cell = None
+                for template in ("ctxtRCTMS-MNAME[0,{row}]", FIELD_IDS["characteristic_name"]):
+                    name_cell = session.findById(f"{table_id}/{template.format(row=visible_row)}", False)
+                    if name_cell is not None:
+                        break
+                if name_cell is None or " ".join(str(name_cell.Text or "").split()).casefold() != expected:
+                    continue
+                value_id = f"{table_id}/{FIELD_IDS['characteristic_value'].format(row=visible_row)}"
+                value_cell = session.findById(value_id)
+                if not value_cell.Changeable:
+                    raise RuntimeError("Country/Region Key value field is not editable")
+                value_cell.SetFocus()
+                if " ".join(str(name_cell.Text or "").split()).casefold() != expected:
+                    raise RuntimeError("Characteristic changed before opening Country/Region Key value help")
+                self.log.info("Opening Country/Region Key matched by name at scroll=%s visible_row=%s",
+                              first, visible_row)
                 self._open_value_help_from_screen()
                 self._search_and_select_country_code(country_code)
                 return
-            except Exception as exc:
-                if self._is_fatal_sap_error(exc):
-                    raise
-                self.log.warning(
-                    "Could not set Country/Region Key at scroll=%s visible_row=%s: %s",
-                    scroll_position,
-                    visible_row,
-                    exc,
-                )
+            if requested is None and first != 0:
+                continue  # After the current page, scan from the top in order.
+            following = min(first + visible_rows, int(table.VerticalScrollbar.Maximum))
+            if following > first:
+                positions.append(following)
 
-        raise RuntimeError("Cannot open value help for characteristic field: Country/Region Key")
+        raise RuntimeError("Cannot find characteristic field: Country/Region Key")
 
     def _candidate_characteristic_cells(self, characteristic_name: str) -> list[tuple[int | None, int]]:
         table = self.sap.session.findById(FIELD_IDS["characteristic_table"])
