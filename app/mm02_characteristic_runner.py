@@ -825,7 +825,11 @@ class Mm02CharacteristicRunner:
 
     def _select_characteristic_value(self, value: str) -> None:
         normalized = self._normalize_yes_no(value).lower()
-        option_row = 1 if normalized == "yes" else 2
+        option_row = {
+            "yes": 1,
+            "no": 2,
+            "e": 3,
+        }[normalized]
         try:
             self.sap.session.findById("wnd[1]")
         except Exception as exc:
@@ -851,6 +855,8 @@ class Mm02CharacteristicRunner:
             return "Yes"
         if normalized in {"no", "n"}:
             return "No"
+        if normalized == "exclusive":
+            return "E"
         raise ValueError(f"Unsupported Paper value: {value}")
 
     def _is_fatal_sap_error(self, exc: Exception) -> bool:
