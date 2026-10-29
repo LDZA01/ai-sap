@@ -334,6 +334,26 @@ class TaskApiTests(unittest.TestCase):
         self.assertIn(b'id="task-template"', payload)
         self.assertNotIn(b"cdn.", payload)
 
+    def test_delete_locked_file_returns_actionable_error_and_can_be_retried(self):
+        _status, body = self.upload()
+        task_id = body["job_id"]
+        directory = self.queue.task_dir(task_id)
+        self.queue.store.finish(task_id, "completed", "Done")
+        locked = PermissionError(13, "The process cannot access the file", str(directory / "config.xlsx"))
+        locked.winerror = 32
+        with patch("app.task_queue.shutil.rmtree", side_effect=locked):
+            status, payload = self.request("DELETE", f"/api/tasks/{task_id}")
+        self.assertEqual(status, 409)
+        detail = json.loads(payload)["detail"]
+        self.assertIn("config.xlsx", detail)
+        self.assertIn("Excel", detail)
+        self.assertNotIn(str(directory), detail)
+        self.assertIsNotNone(self.queue.store.get(task_id))
+        self.assertTrue(directory.exists())
+        self.assertEqual(self.request("DELETE", f"/api/tasks/{task_id}")[0], 200)
+        self.assertIsNone(self.queue.store.get(task_id))
+        self.assertFalse(directory.exists())
+
     def test_dashboard_is_not_cached_and_assets_change_with_content(self):
         messages = []
 

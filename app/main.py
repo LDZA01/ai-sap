@@ -216,6 +216,13 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
         require_task(task_id)
         try:
             await asyncio.to_thread(service.delete, task_id)
+        except PermissionError as exc:
+            filename = Path(exc.filename).name if exc.filename else "ไฟล์ของงานนี้"
+            raise HTTPException(
+                409,
+                f"ลบงานไม่ได้: {filename} กำลังถูกใช้งานหรือไม่มีสิทธิ์ลบ "
+                "กรุณาปิดไฟล์ใน Excel/โปรแกรมอื่น แล้วลองลบอีกครั้ง",
+            ) from exc
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
         return {"ok": True}

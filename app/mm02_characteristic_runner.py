@@ -487,43 +487,54 @@ class Mm02CharacteristicRunner:
             self.log.info("Skip blank value for Vendor")
             return
 
-        table = self.sap.session.findById(FIELD_IDS["characteristic_table"])
-        candidates = [
-            (18, 0),
-            (17, 1),
-            (19, 0),
-        ]
-
-        for scroll_position, visible_row in candidates:
-            try:
-                table.VerticalScrollbar.Position = scroll_position
-                time.sleep(0.3)
-                self.log.info(
-                    "Opening Vendor value help at scroll=%s visible_row=%s",
-                    scroll_position,
-                    visible_row,
-                )
+        session = self.sap.session
+        table_id = FIELD_IDS["characteristic_table"]
+        table = session.findById(table_id)
+        expected = "vendor"
+        # Follow Country/Region's name lookup without changing the shared helpers.
+        positions = [None, 0]
+        seen = set()
+        while positions:
+            requested = positions.pop(0)
+            if requested is not None and int(table.VerticalScrollbar.Position) != requested:
+                table.VerticalScrollbar.Position = requested
+                table = session.findById(table_id)  # Scrolling can recreate the table.
+            first = int(table.VerticalScrollbar.Position)
+            if first in seen:
+                continue
+            seen.add(first)
+            visible_rows = int(table.VisibleRowCount)
+            for visible_row in range(visible_rows):
+                name_cell = None
+                for template in ("ctxtRCTMS-MNAME[0,{row}]", FIELD_IDS["characteristic_name"]):
+                    name_cell = session.findById(f"{table_id}/{template.format(row=visible_row)}", False)
+                    if name_cell is not None:
+                        break
+                if name_cell is None or " ".join(str(name_cell.Text or "").split()).casefold() != expected:
+                    continue
                 value_id = f"{FIELD_IDS['characteristic_table']}/{FIELD_IDS['characteristic_value'].format(row=visible_row)}"
-                value_cell = self.sap.session.findById(value_id)
+                value_cell = session.findById(value_id)
+                if not value_cell.Changeable:
+                    raise RuntimeError("Vendor value field is not editable")
                 value_cell.SetFocus()
                 try:
                     value_cell.CaretPosition = 0
                 except Exception:
                     pass
+                if " ".join(str(name_cell.Text or "").split()).casefold() != expected:
+                    raise RuntimeError("Characteristic changed before opening Vendor value help")
+                self.log.info("Opening Vendor matched by name at scroll=%s visible_row=%s",
+                              first, visible_row)
                 self._open_value_help_from_screen()
                 self._search_and_select_value_help(vendor_code)
                 return
-            except Exception as exc:
-                if self._is_fatal_sap_error(exc):
-                    raise
-                self.log.warning(
-                    "Could not set Vendor at scroll=%s visible_row=%s: %s",
-                    scroll_position,
-                    visible_row,
-                    exc,
-                )
+            if requested is None and first != 0:
+                continue
+            following = min(first + visible_rows, int(table.VerticalScrollbar.Maximum))
+            if following > first:
+                positions.append(following)
 
-        raise RuntimeError("Cannot open value help for characteristic field: Vendor")
+        raise RuntimeError("Cannot find characteristic field: Vendor")
 
     def _set_raw_paper_vendor_value(self, value: str) -> None:
         vendor_code = value.strip()
