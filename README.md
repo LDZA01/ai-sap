@@ -63,11 +63,19 @@ The active worksheet must contain these seven headers in its first ten rows:
 | `Material` | `EINA-MATNR` (lookup) |
 | `Supplier` | `EINA-LIFNR` (lookup) |
 | `POrg` | `EINE-EKORG` (lookup) |
-| `Plnt` | `EINE-WERKS` (lookup) |
+| `Plnt` | `EINE-WERKS` (lookup; value may be blank) |
 | `New Overdel. Tol.` | `EINE-UEBTO` (new overdelivery tolerance) |
 | `New Underdel. Tol.` | `EINE-UNTTO` (new underdelivery tolerance) |
 
-All five lookup values and both new tolerances are required on every non-empty data row.
+An optional **`Tax Code`** column can be added in any position. Non-empty values are
+written to `EINE-MWSKZ` before Save. Blank cells, or an absent column in an older workbook,
+leave the current SAP Tax Code unchanged. Codes use the existing identifier conversion,
+preserving text and simple zero-padded numeric formats. Duplicate Tax Code headers are rejected.
+
+Info Rec., Material, Supplier, POrg and both new tolerances are required on every non-empty data row.
+The `Plnt` header is still required, but its value may be blank. A blank Excel cell is sent
+to SAP as an empty string, explicitly clearing Plant on each row instead of retaining a
+previous value. Rows with and without Plant can be mixed in the same workbook.
 Tolerance values must be finite non-negative numbers: `0` is written to SAP; a blank
 does not mean zero. Numeric Excel percentage cells and text such as `5%` are converted to
 SAP percentage points (`5`). Validation reports malformed input with its Excel row number.
@@ -75,13 +83,28 @@ Identifiers stored as text keep leading zeros; numeric integer identifiers do no
 `.0`, and simple zero-padded number formats are preserved when read.
 
 `Status` is optional in the input. The result copy appends it after the existing columns
-when absent, without overwriting the seven input columns. Existing `Success` rows are
+when absent, without overwriting any input columns, including Tax Code. Existing `Success` rows are
 skipped; other rows are processed individually without grouping repeated Materials or
 Info Records (POrg/Plnt may differ). Output files use the `_me12_result.xlsx` suffix.
 
 The SAP sequence follows the supplied `ME12.vbs`: enter ME12, fill Supplier, Material,
 POrg, Plnt and Info Record, Enter, press toolbar button 7, fill underdelivery then
-overdelivery, and save with `sendVKey(11)`. Save must return an SAP success message.
+overdelivery, fill Tax Code when provided, and save with `sendVKey(11)`.
+All three values are located by technical name and input type: `EINE-UNTTO` / `GuiTextField`,
+`EINE-UEBTO` / `GuiTextField`, and `EINE-MWSKZ` / `GuiCTextField`. Exactly one editable
+input must be found for each value being written; labels are excluded by their type.
+Tax Code is read back after entry. A lookup/editability/value mismatch causes a row error
+before Save; there is no fallback to a screen position.
+
+When Tax Code is supplied, follow `ME12_Info_rec.vbs`: focus Tax Code and press Enter
+to validate it. The known tax-calculation-schema warning (type `W`, message `06 388`, or
+its exact recorded English text) permits one additional Enter before Save. There are
+at most two Tax Code validation Enter keys and one Save per row. Actual SAP error/abort messages, unknown
+notices and unexpected dialogs before Save cause a row error and the normal reset flow.
+Only status `S` after Save confirms success; unresolved messages after Save still halt
+the task and pause the queue. Without a Tax Code value, this additional Enter sequence
+is skipped and the existing tolerance/Save flow remains in place. Both populated and
+blank Plant rows use the same logic. Validation and warning message details are logged.
 An ordinary row error is saved in `Status`, then processing continues after a verified
 ME12 reset. Failed reset, fatal SAP connection errors or an unconfirmed save halt the
 task and pause the shared queue for review. Recovery cancels dialogs rather than
