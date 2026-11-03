@@ -14,9 +14,13 @@ FIELD_IDS = {
     "plant": "wnd[0]/usr/ctxtEINE-WERKS",
     "info_record": "wnd[0]/usr/ctxtEINA-INFNR",
     "purchasing_data": "wnd[0]/tbar[1]/btn[7]",
-    "underdelivery": "wnd[0]/usr/txtEINE-UNTTO",
-    "overdelivery": "wnd[0]/usr/txtEINE-UEBTO",
 }
+VALUE_FIELDS = {
+    "underdelivery": ("EINE-UNTTO", "GuiTextField"),
+    "overdelivery": ("EINE-UEBTO", "GuiTextField"),
+    "tax_code": ("EINE-MWSKZ", "GuiCTextField"),
+}
+TAX_SCHEMA_WARNING = "not possible to set tax code without tax calculation schema"
 
 
 class InfoRecordRowError(RuntimeError):
@@ -42,9 +46,46 @@ class Me12InfoRecordRunner:
 
     def _check_status(self, stage: str) -> SapMessage:
         message = self.sap.status_bar()
+        self.log.info("ME12 status stage=%s type=%s id=%s message=%s",
+                      stage, message.status, message.result, message.message)
         if message.status in {"E", "A"}:
             raise InfoRecordRowError(f"{stage}: {message.message or message.result or 'SAP returned an error'}")
         return message
+
+    def _editable_value_field(self, name: str):
+        technical_name, field_type = VALUE_FIELDS[name]
+        matches = self.sap.session.findById("wnd[0]/usr").FindAllByName(technical_name, field_type)
+        if matches.Count != 1:
+            raise InfoRecordRowError(f"Expected one {technical_name} input, found {matches.Count}")
+        field = matches(0)
+        if not field.Changeable:
+            raise InfoRecordRowError(f"{technical_name} field is not editable")
+        return field
+
+    def _validate_tax_code(self, item: InfoRecordItem) -> None:
+        """Follow ME12_Info_rec.vbs: validate, acknowledge the known warning, then Save."""
+        session = self.sap.session
+        for attempt in range(1, 3):
+            self._stage(item, f"validate_tax_code_enter_{attempt}")
+            if session.findById("wnd[1]", False) is not None:
+                raise InfoRecordRowError("Unexpected SAP dialog before Tax Code validation")
+            session.findById("wnd[0]").sendVKey(0)
+            message = self._check_status("Validate Tax Code")
+            if session.findById("wnd[1]", False) is not None:
+                raise InfoRecordRowError("Unexpected SAP dialog after Tax Code validation")
+            if message.status in {"", "S"}:
+                return
+            bar = session.findById("wnd[0]/sbar")
+            number = str(getattr(bar, "MessageNumber", "") or "").strip().zfill(3)
+            text = " ".join(message.message.split()).casefold().rstrip(".")
+            known_warning = message.status == "W" and (
+                (message.result == "06" and number == "388") or text == TAX_SCHEMA_WARNING
+            )
+            self.log.info("Row %s Tax Code validation enter=%s type=%s id=%s number=%s message=%s",
+                          item.row_number, attempt, message.status, message.result, number, message.message)
+            if not known_warning:
+                raise InfoRecordRowError(f"Unrecognised notice before Save: {message.message or message.result}")
+        # At most two Enter keys, as recorded. Save must still confirm success below.
 
     def update_item(self, item: InfoRecordItem) -> SapMessage:
         self._stage(item, "enter_me12")
@@ -67,12 +108,24 @@ class Me12InfoRecordRunner:
         self._check_status("Open Purchasing Data")
 
         self._stage(item, "set_tolerance_values")
-        underdelivery = session.findById(FIELD_IDS["underdelivery"])
+        underdelivery = self._editable_value_field("underdelivery")
+        overdelivery = self._editable_value_field("overdelivery")
         underdelivery.Text = item.underdelivery
-        session.findById(FIELD_IDS["overdelivery"]).Text = item.overdelivery
+        overdelivery.Text = item.overdelivery
         underdelivery.SetFocus()
         underdelivery.CaretPosition = len(item.underdelivery)
         self.log.info("Row %s new overdelivery=%s underdelivery=%s", item.row_number, item.overdelivery, item.underdelivery)
+
+        if item.tax_code:
+            self._stage(item, "set_tax_code")
+            tax_code = self._editable_value_field("tax_code")
+            tax_code.Text = item.tax_code
+            if str(tax_code.Text or "").strip().casefold() != item.tax_code.casefold():
+                raise InfoRecordRowError("Tax Code input did not retain the value from Excel")
+            self.log.info("Row %s new tax_code=%s", item.row_number, item.tax_code)
+            tax_code.SetFocus()
+            tax_code.CaretPosition = len(item.tax_code)
+            self._validate_tax_code(item)
 
         self._stage(item, "save")
         try:

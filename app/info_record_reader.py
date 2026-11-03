@@ -28,6 +28,7 @@ class InfoRecordItem:
     overdelivery: str
     underdelivery: str
     error: str = ""
+    tax_code: str = ""
 
 
 @dataclass(frozen=True)
@@ -49,7 +50,7 @@ def _resolve_columns(sheet) -> InfoRecordColumns:
             if name:
                 headers[name] = column
         if all(name in headers for name in REQUIRED_HEADERS):
-            ambiguous = duplicates.intersection((*REQUIRED_HEADERS, "Status"))
+            ambiguous = duplicates.intersection((*REQUIRED_HEADERS, "Tax Code", "Status"))
             if ambiguous:
                 raise ValueError("Duplicate Info Record headers: " + ", ".join(sorted(ambiguous)))
             return InfoRecordColumns(row_number, headers, headers.get("Status") or sheet.max_column + 1)
@@ -97,14 +98,18 @@ def load_info_records(path: Path, limit: int | None = None) -> list[InfoRecordIt
         header = _resolve_columns(sheet)
         items = []
         max_column = max(header.columns[name] for name in REQUIRED_HEADERS)
+        tax_code_column = header.columns.get("Tax Code")
+        if tax_code_column is not None:
+            max_column = max(max_column, tax_code_column)
         if "Status" in header.columns:
             max_column = max(max_column, header.status_column)
         for row_number, row in enumerate(sheet.iter_rows(min_row=header.row + 1, max_col=max_column), header.row + 1):
             cells = {name: row[header.columns[name] - 1] for name in REQUIRED_HEADERS}
-            if all(not _text(cell.value) for cell in cells.values()):
+            tax_code = _identifier(row[tax_code_column - 1]) if tax_code_column is not None else ""
+            if all(not _text(cell.value) for cell in cells.values()) and not tax_code:
                 continue
             identifiers = {name: _identifier(cells[name]) for name in REQUIRED_HEADERS[:5]}
-            missing = [name for name, value in identifiers.items() if not value]
+            missing = [name for name, value in identifiers.items() if name != "Plnt" and not value]
             if missing:
                 raise ValueError(f"Row {row_number}: missing " + ", ".join(missing))
             items.append(InfoRecordItem(
@@ -113,6 +118,7 @@ def load_info_records(path: Path, limit: int | None = None) -> list[InfoRecordIt
                 _tolerance(cells["New Overdel. Tol."], "New Overdel. Tol.", row_number),
                 _tolerance(cells["New Underdel. Tol."], "New Underdel. Tol.", row_number),
                 _text(row[header.status_column - 1].value) if "Status" in header.columns else "",
+                tax_code=tax_code,
             ))
             if limit is not None and len(items) >= limit:
                 break
