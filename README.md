@@ -47,6 +47,35 @@ Each web process starts its own queue service, so additional Uvicorn workers are
 by the lock. `--workers 1` refers to the web server process count, not the number of tasks
 you can enqueue; it is explicit even though one worker is normally Uvicorn's default.
 
+### Download input templates
+
+Each visible Update Format has a **Download Template** button that follows the selected
+format: Paper Y/N, Vendor, Edgeband Vendor, Country/Region Key, Melamine Color,
+Info Record - Tolerance and Min-Max Stock. The BOM tab provides its own data template.
+The existing BOM Config Template remains available separately.
+
+The Characteristic Update tab also offers a shared **Download Config Template** for all
+its MM02/ME12 dropdown formats (`/api/templates/logon_config`). Its active sheet contains
+the existing two-column logon parameters: SAP_LOGON_PATH, CONNECTION_NAME, CLIENT, USER,
+PASSWORD and LANGUAGE. Defaults follow the supplied config-info-record workbook (QAS,
+client 240, language TH); USER and PASSWORD are always empty and highlighted for entry.
+Only public defaults are built into the generator; no uploaded credentials or local
+config files are used when serving this download. Fill both credentials before validation.
+
+Downloads contain an empty **Data** worksheet and a **คำแนะนำ** worksheet with required
+values, optional values, examples and usage instructions. Examples are never placed in
+the data worksheet. Keep Data active when saving/uploading, because the readers use the
+active worksheet. Identifier columns use Text formatting (including the first 200 blank
+entry rows); this is formatting assistance, not a 200-row limit. Paste Values to retain
+the destination formatting and preserve leading zeros. Status/output columns are left blank.
+An organization's automatic encryption/IRM protection may still prevent reading a saved file.
+
+`GET /api/templates/{format_name}` creates a workbook in memory and keeps a bounded
+per-format cache. It does not store downloads in SQLite or task directories and adds no
+dependencies. Template headers reuse the existing readers' column definitions; the UI
+column hint and download guidance use the same template metadata. Hidden Raw Paper
+formats remain hidden, and the existing upload validation, queue and SAP steps are unchanged.
+
 ### Info Record - Tolerance (ME12)
 
 Select **Info Record - Tolerance** in the first tab's Update Format dropdown. This uses
