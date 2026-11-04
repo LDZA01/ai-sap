@@ -11,6 +11,7 @@ from pathlib import Path
 from app.characteristic_process import run_characteristic_process
 from app.info_record_process import run_info_record_process
 from app.info_record_reader import INFO_RECORD_FORMAT
+from app.info_record_flag_reader import INFO_RECORD_FLAG_FORMAT
 from app.min_max_stock_process import run_min_max_stock_process
 from app.min_max_stock_reader import MIN_MAX_STOCK_FORMAT
 from app.models import RunResult
@@ -170,11 +171,12 @@ class TaskQueue:
                         stop_event=stop, row_limit=task["row_limit"],
                         progress_callback=progress, artifact_dir=directory,
                     )
-                if task["format_name"] == INFO_RECORD_FORMAT:
+                if task["format_name"] in {INFO_RECORD_FORMAT, INFO_RECORD_FLAG_FORMAT}:
                     return run_info_record_process(
                         directory / "config.xlsx", directory / "source.xlsx", directory,
                         stop_event=stop, row_limit=task["row_limit"],
                         progress_callback=progress, artifact_dir=directory,
+                        format_name=task["format_name"],
                     )
                 return run_characteristic_process(
                     directory / "config.xlsx", directory / "source.xlsx", directory,

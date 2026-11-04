@@ -19,16 +19,19 @@ from app.characteristic_process import read_logon_config
 from app.characteristic_reader import load_characteristics
 from app.config_reader import read_config
 from app.info_record_reader import INFO_RECORD_FORMAT, load_info_records
+from app.info_record_flag_reader import INFO_RECORD_FLAG_FORMAT, load_info_record_flags
 from app.input_templates import TEMPLATES, build_logon_template, build_template, template_specs
 from app.min_max_stock_reader import MIN_MAX_STOCK_FORMAT, load_min_max_stock
 from app.task_queue import TaskQueue
 from app.task_store import DETAIL_PAGE_SIZE
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-FORMATS = {"paper", "vendor", "raw_paper_vendor", "raw_paper_country", "edgeband_vendor", "country_region", "melamine_color", INFO_RECORD_FORMAT, MIN_MAX_STOCK_FORMAT}
+FORMATS = {"paper", "vendor", "raw_paper_vendor", "raw_paper_country", "edgeband_vendor", "country_region", "melamine_color", INFO_RECORD_FORMAT, INFO_RECORD_FLAG_FORMAT, MIN_MAX_STOCK_FORMAT}
 
 
 def _load_update_rows(path, format_name, row_limit=None):
+    if format_name == INFO_RECORD_FLAG_FORMAT:
+        return load_info_record_flags(path, limit=row_limit)
     if format_name == MIN_MAX_STOCK_FORMAT:
         return load_min_max_stock(path, limit=row_limit)
     if format_name == INFO_RECORD_FORMAT:

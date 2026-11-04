@@ -51,11 +51,11 @@ you can enqueue; it is explicit even though one worker is normally Uvicorn's def
 
 Each visible Update Format has a **Download Template** button that follows the selected
 format: Paper Y/N, Vendor, Edgeband Vendor, Country/Region Key, Melamine Color,
-Info Record - Tolerance and Min-Max Stock. The BOM tab provides its own data template.
+Info Record - Tolerance, Info Record - Flag and Min-Max Stock. The BOM tab provides its own data template.
 The existing BOM Config Template remains available separately.
 
 The Characteristic Update tab also offers a shared **Download Config Template** for all
-its MM02/ME12 dropdown formats (`/api/templates/logon_config`). Its active sheet contains
+its MM02/ME12/ME15 dropdown formats (`/api/templates/logon_config`). Its active sheet contains
 the existing two-column logon parameters: SAP_LOGON_PATH, CONNECTION_NAME, CLIENT, USER,
 PASSWORD and LANGUAGE. Defaults follow the supplied config-info-record workbook (QAS,
 client 240, language TH); USER and PASSWORD are always empty and highlighted for entry.
@@ -138,6 +138,34 @@ An ordinary row error is saved in `Status`, then processing continues after a ve
 ME12 reset. Failed reset, fatal SAP connection errors or an unconfirmed save halt the
 task and pause the shared queue for review. Recovery cancels dialogs rather than
 confirming an unknown popup. Excel and logs are saved in the task's existing directory.
+
+### Info Record - Flag (ME15)
+
+Select **Info Record - Flag** in the Characteristic Update dropdown. It shares the
+existing logon config, mandatory file validation, editable Row Limit, FIFO queue,
+task cards, stop/cancel, row results and downloads. No SQLite migration or dependency
+is required. Download its data template from `/api/templates/info_record_flag`.
+
+- `Info Rec.` and `Material` headers and values are required on every data row.
+- `Supplier`, `POrg` and `Plnt` may be empty or their columns omitted. Each available
+  SAP lookup input is explicitly cleared when its Excel value is blank, so a previous
+  row or SAP default is not reused. A supplied value requires its corresponding SAP input.
+- `Status` is optional and is appended to the result if absent. Success rows are skipped.
+  Identifier conversion preserves text/leading zeros and avoids `.0` for integer codes.
+  Repeated Info Records or Materials are processed as separate rows; no grouping occurs.
+
+The dedicated ME15 runner follows `me15.vbs`: reset to ME15; fill Supplier, Material,
+POrg, optional Plant, and Info Record; focus Info Record and Enter; set both deletion
+flags `EINA-LOEKZ` (General Data) and `EINE-LOEKZ` (Purchasing Organization); focus the
+second flag; press toolbar Save (`wnd[0]/tbar[0]/btn[11]`). Both flags must be selected
+before saving. This format sets the flags to true; it does not toggle or clear them.
+There are no per-row flag-value columns. The template instructions explain this action.
+
+The existing Info Record process loop is reused with an explicit format selection;
+existing callers default to ME12 tolerance with the same reader, runner, status writer
+and save flow. Ordinary ME15 row errors continue after a verified reset. An unconfirmed
+save, failed reset or fatal SAP error halts the task and pauses the queue for review.
+Success requires SAP status `S` with no pending popup. Results use `_me15_result.xlsx`.
 
 ### Min-Max Stock (MM02)
 
