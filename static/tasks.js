@@ -1,7 +1,7 @@
 'use strict';
 
 (() => {
-  const formats = {paper: 'Paper Y/N', vendor: 'Vendor', raw_paper_vendor: 'Raw Paper Vendor', raw_paper_country: 'Raw Paper Country', edgeband_vendor: 'Edgeband Vendor', country_region: 'Country/Region Key', melamine_color: 'Melamine Color', info_record_tolerance: 'Info Record - Tolerance · ME12', min_max_stock: 'Min-Max Stock', bom: 'SAP BOM Upload'};
+  const formats = {paper: 'Paper Y/N', vendor: 'Vendor', raw_paper_vendor: 'Raw Paper Vendor', raw_paper_country: 'Raw Paper Country', edgeband_vendor: 'Edgeband Vendor', country_region: 'Country/Region Key', melamine_color: 'Melamine Color', info_record_tolerance: 'Info Record - Tolerance · ME12', info_record_flag: 'Info Record - Flag · ME15', min_max_stock: 'Min-Max Stock', bom: 'SAP BOM Upload'};
   const inputTemplates = JSON.parse(document.getElementById('input-template-specs').textContent);
   const stateLabels = {queued: 'รอคิว', running: 'กำลังทำ', stopping: 'กำลังหยุด…', completed: 'เสร็จแล้ว', stopped: 'หยุดแล้ว', cancelled: 'ยกเลิกแล้ว', failed: 'เกิดข้อผิดพลาด', interrupted: 'งานถูกขัดจังหวะ'};
   const activeStates = new Set(['queued', 'running', 'stopping']);
@@ -140,7 +140,7 @@
     });
   });
   function selectTabFromHash() {
-    // The first tab covers MM02 and ME12; legacy #mm02 links also open it.
+    // The first tab covers MM02, ME12 and ME15; legacy #mm02 links also open it.
     selectTab(location.hash === tabHashes.bom ? 'bom' : 'mm02');
   }
   window.addEventListener('hashchange', selectTabFromHash);
@@ -161,16 +161,19 @@
       if (kind === 'mm02') {
         const format = form.elements.format_name.value;
         const isInfoRecord = format === 'info_record_tolerance';
+        const isInfoRecordFlag = format === 'info_record_flag';
         const isMinMaxStock = format === 'min_max_stock';
         const spec = inputTemplates[format];
         document.getElementById('mm02-columns').textContent = 'คอลัมน์: ' + spec.headers.join(', ');
         const templateLink = document.getElementById('mm02-template-download');
         templateLink.href = '/api/templates/' + encodeURIComponent(format);
         templateLink.textContent = '↓ ดาวน์โหลด Template · ' + spec.title;
-        document.getElementById('update-title').textContent = isInfoRecord ? 'Info Record - Tolerance' : isMinMaxStock ? 'Min-Max Stock' : 'Characteristic Update';
-        document.getElementById('update-transaction').textContent = isInfoRecord ? 'ME12' : 'MM02';
-        document.getElementById('update-file-label').textContent = isInfoRecord ? 'Info Record Excel' : isMinMaxStock ? 'Min-Max Stock Excel' : 'Characteristic Excel';
-        document.getElementById('update-description').textContent = isInfoRecord
+        document.getElementById('update-title').textContent = isInfoRecord || isInfoRecordFlag ? spec.title : isMinMaxStock ? 'Min-Max Stock' : 'Characteristic Update';
+        document.getElementById('update-transaction').textContent = isInfoRecordFlag ? 'ME15' : isInfoRecord ? 'ME12' : 'MM02';
+        document.getElementById('update-file-label').textContent = isInfoRecord || isInfoRecordFlag ? 'Info Record Excel' : isMinMaxStock ? 'Min-Max Stock Excel' : 'Characteristic Excel';
+        document.getElementById('update-description').textContent = isInfoRecordFlag
+          ? 'ตั้ง Deletion Flag สองช่องตาม VBS · Material และ Info Rec. จำเป็น · Supplier / POrg / Plnt เว้นว่างได้'
+          : isInfoRecord
           ? 'อัปเดต tolerance และ Tax Code จาก Excel · Plnt เว้นว่างได้ · Tax Code ว่างจะคงค่าเดิมใน SAP'
           : isMinMaxStock ? 'อัปเดต Min และ Max ของ Material โดยใช้ Plant ของแต่ละแถวจากไฟล์ Excel'
           : 'อัปเดตค่า classification จาก Excel เพิ่มงาน type เดิมเข้าคิวได้ระหว่างรัน';
@@ -283,7 +286,7 @@
 
   function updateQueue(queue) {
     document.getElementById('queue-title').textContent = queue.paused ? 'พักคิวอยู่' : queue.running ? 'กำลังทำงาน · รออีก ' + queue.waiting + ' tasks' : queue.waiting ? 'กำลังเตรียมงานถัดไป · รอ ' + queue.waiting + ' tasks' : 'คิวพร้อมรับงาน';
-    document.getElementById('queue-subtitle').textContent = queue.paused ? (queue.running ? 'งานปัจจุบันทำต่อ งานถัดไปรอจนกดเริ่มคิว' : 'เพิ่ม task ได้ และกดเริ่มคิวเมื่อพร้อม') : 'MM02, ME12 และ BOM ใช้คิวเดียวกัน เรียงตามลำดับที่เพิ่ม';
+    document.getElementById('queue-subtitle').textContent = queue.paused ? (queue.running ? 'งานปัจจุบันทำต่อ งานถัดไปรอจนกดเริ่มคิว' : 'เพิ่ม task ได้ และกดเริ่มคิวเมื่อพร้อม') : 'MM02, ME12, ME15 และ BOM ใช้คิวเดียวกัน เรียงตามลำดับที่เพิ่ม';
     document.getElementById('queue-pause').hidden = queue.paused;
     document.getElementById('queue-resume').hidden = !queue.paused;
     document.getElementById('queue-dot').classList.toggle('paused', queue.paused);

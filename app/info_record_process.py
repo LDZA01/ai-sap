@@ -7,7 +7,9 @@ from threading import Event
 
 from app.characteristic_process import ProgressCallback, _is_fatal_sap_error, _notify, read_logon_config
 from app.info_record_reader import INFO_RECORD_FORMAT, InfoRecordStatusWriter, load_info_records
+from app.info_record_flag_reader import INFO_RECORD_FLAG_FORMAT, InfoRecordFlagStatusWriter, load_info_record_flags
 from app.me12_info_record_runner import InfoRecordSaveUnconfirmedError, Me12InfoRecordRunner
+from app.me15_info_record_runner import Me15InfoRecordRunner
 from app.models import RunResult
 from app.runner import close_logger, setup_logger
 from app.sap_gui import SapGuiClient
@@ -21,15 +23,24 @@ def run_info_record_process(
     row_limit: int | None = None,
     progress_callback: ProgressCallback = None,
     artifact_dir: Path | None = None,
+    format_name: str = INFO_RECORD_FORMAT,
 ) -> RunResult:
+    if format_name not in {INFO_RECORD_FORMAT, INFO_RECORD_FLAG_FORMAT}:
+        raise ValueError(f"Unsupported Info Record format: {format_name}")
+    is_flag = format_name == INFO_RECORD_FLAG_FORMAT
+    transaction = "ME15" if is_flag else "ME12"
+    title = "Info Record - Flag" if is_flag else "Info Record - Tolerance"
+    load_items = load_info_record_flags if is_flag else load_info_records
+    writer_type = InfoRecordFlagStatusWriter if is_flag else InfoRecordStatusWriter
+    runner_type = Me15InfoRecordRunner if is_flag else Me12InfoRecordRunner
     config = read_logon_config(config_path)
-    items = load_info_records(source_path, limit=row_limit)
+    items = load_items(source_path, limit=row_limit)
     if not items:
-        raise ValueError("Info Record - Tolerance: no data rows found")
+        raise ValueError(f"{title}: no data rows found")
     log_dir = artifact_dir / "logs" if artifact_dir is not None else base_dir / config.runtime.log_folder
     output_dir = artifact_dir / "outputs" if artifact_dir is not None else base_dir / config.runtime.output_folder
     output_dir.mkdir(parents=True, exist_ok=True)
-    output_path = output_dir / f"{source_path.stem}_me12_result.xlsx"
+    output_path = output_dir / f"{source_path.stem}_{transaction.lower()}_result.xlsx"
     copy2(source_path, output_path)
     logger, log_path = setup_logger(log_dir)
     writer = None
@@ -38,17 +49,17 @@ def run_info_record_process(
     stopped = halted = False
     halt_reason = ""
     try:
-        writer = InfoRecordStatusWriter(output_path)
+        writer = writer_type(output_path)
         writer.save()
-        logger.info("Start ME12 Info Record tolerance update. rows=%s", len(items))
-        _notify(progress_callback, {"type": "start", "total": len(items), "format": INFO_RECORD_FORMAT})
+        logger.info("Start %s %s. rows=%s", transaction, title, len(items))
+        _notify(progress_callback, {"type": "start", "total": len(items), "format": format_name})
         if stop_event is not None and stop_event.is_set():
             stopped = True
         else:
-            _notify(progress_callback, {"type": "status", "message": "กำลัง Login SAP สำหรับ ME12..."})
+            _notify(progress_callback, {"type": "status", "message": f"กำลัง Login SAP สำหรับ {transaction}..."})
             sap = SapGuiClient(config.sap, logger)
             sap.connect()
-            runner = Me12InfoRecordRunner(sap, logger)
+            runner = runner_type(sap, logger)
             _notify(progress_callback, {"type": "status", "message": "Login สำเร็จ · กำลังอัปเดต Info Record"})
             for item in items:
                 if stop_event is not None and stop_event.is_set():
@@ -67,7 +78,7 @@ def run_info_record_process(
                     item.error = "Processing"
                     _notify(progress_callback, {
                         "type": "status",
-                        "message": f"ME12 แถว {item.row_number} · Info Rec. {item.info_record} · Material {item.material}"
+                        "message": f"{transaction} แถว {item.row_number} · Info Rec. {item.info_record} · Material {item.material}"
                                    f" · Supplier {item.supplier} · POrg {item.purchasing_org} · Plnt {item.plant}",
                     })
                     message = runner.update_item(item)
@@ -77,19 +88,22 @@ def run_info_record_process(
                 except Exception as exc:
                     item.error = f"Error - {exc}"
                     error_count += 1
-                    logger.exception("ME12 row %s failed", item.row_number)
+                    logger.exception("%s row %s failed", transaction, item.row_number)
                     if config.runtime.screenshot_on_error:
-                        sap.screenshot(log_dir / f"me12_error_row_{item.row_number}_{datetime.now().strftime('%H%M%S')}.bmp")
+                        sap.screenshot(log_dir / f"{transaction.lower()}_error_row_{item.row_number}_{datetime.now().strftime('%H%M%S')}.bmp")
                     if _is_fatal_sap_error(exc) or isinstance(exc, InfoRecordSaveUnconfirmedError):
                         halted = True
-                        halt_reason = f"ME12 ต้องตรวจสอบก่อนทำต่อ: {exc}"
+                        halt_reason = f"{transaction} ต้องตรวจสอบก่อนทำต่อ: {exc}"
                     else:
                         try:
-                            runner.reset_to_me12()
+                            if is_flag:
+                                runner.reset_to_me15()
+                            else:
+                                runner.reset_to_me12()
                         except Exception as reset_exc:
-                            logger.exception("Could not reset ME12 after row %s", item.row_number)
+                            logger.exception("Could not reset %s after row %s", transaction, item.row_number)
                             halted = True
-                            halt_reason = f"Reset ME12 ไม่สำเร็จ: {reset_exc}"
+                            halt_reason = f"Reset {transaction} ไม่สำเร็จ: {reset_exc}"
                 finally:
                     # Update one cell in the existing workbook, then persist every row.
                     writer.set_item_status(item)
@@ -112,8 +126,8 @@ def run_info_record_process(
             except Exception as exc:
                 logger.warning("Could not close SAP connection: %s", exc)
             finally:
-                logger.info("Finished ME12 tolerance update. success=%s error=%s skipped=%s",
-                            success_count, error_count, skipped_count)
+                logger.info("Finished %s %s. success=%s error=%s skipped=%s",
+                            transaction, title, success_count, error_count, skipped_count)
                 close_logger(logger)
     return RunResult(output_path, log_path, success_count, error_count, skipped_count, False,
                      stopped, halted, halt_reason)

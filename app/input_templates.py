@@ -12,6 +12,7 @@ from openpyxl.utils import get_column_letter
 from app.bom_reader import OUTPUT_COLUMNS, REQUIRED_COLUMNS
 from app.characteristic_reader import VALUE_HEADERS
 from app.info_record_reader import INFO_RECORD_FORMAT, REQUIRED_HEADERS as INFO_HEADERS
+from app.info_record_flag_reader import INFO_RECORD_FLAG_FORMAT, REQUIRED_HEADERS as FLAG_HEADERS, OPTIONAL_HEADERS as FLAG_OPTIONAL_HEADERS
 from app.min_max_stock_reader import MIN_MAX_STOCK_FORMAT, REQUIRED_HEADERS as STOCK_HEADERS
 
 
@@ -70,6 +71,17 @@ TEMPLATES = {
             "Tax Code": Column("V7", "กรอกเมื่อประสงค์เปลี่ยน Tax Code; ว่างจะคงค่าเดิมใน SAP", required=False, purpose="update"),
             "Status": STATUS,
         },
+    ),
+    INFO_RECORD_FLAG_FORMAT: InputTemplate(
+        "Info Record - Flag", "Template_Info_Record_Flag.xlsx",
+        "ตั้ง Deletion Flag ทั้ง General Data และ Purchasing Organization ตาม VBS · Info Rec. / Material จำเป็น · Supplier / POrg / Plnt เว้นว่างได้",
+        dict(zip((*FLAG_HEADERS, *FLAG_OPTIONAL_HEADERS), (
+            Column("5300147885", "รหัส Info Record ที่มีอยู่จริงใน SAP; ต้องกรอกทุกแถว"),
+            MATERIAL,
+            Column("102779", "รหัส Supplier; ไม่บังคับ ค่าว่างจะล้างช่องค้นหาใน SAP", required=False),
+            Column("SHO1", "รหัส Purchasing Organization; ไม่บังคับ ค่าว่างจะล้างช่องค้นหาใน SAP", required=False),
+            Column("PPM1", "รหัส Plant; ไม่บังคับ ค่าว่างจะล้างช่องค้นหาใน SAP", required=False),
+        ))) | {"Status": STATUS},
     ),
     MIN_MAX_STOCK_FORMAT: InputTemplate(
         "Min-Max Stock", "Template_Min_Max_Stock.xlsx",

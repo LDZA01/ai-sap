@@ -128,12 +128,12 @@ def load_info_records(path: Path, limit: int | None = None) -> list[InfoRecordIt
 
 
 class InfoRecordStatusWriter:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, *, resolve_columns=_resolve_columns):
         self.path = path
         self.workbook = load_workbook(path)
         try:
             self.sheet = self.workbook.active
-            header = _resolve_columns(self.sheet)
+            header = resolve_columns(self.sheet)
             self.status_column = header.status_column
             self.sheet.cell(header.row, self.status_column, "Status")
         except Exception:

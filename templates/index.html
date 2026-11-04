@@ -22,7 +22,7 @@
     <section class="queue-bar" aria-label="สถานะคิวรวม">
       <div class="queue-status">
         <span class="status-dot" id="queue-dot"></span>
-        <div><strong id="queue-title">กำลังโหลดคิว</strong><p id="queue-subtitle">MM02, ME12 และ BOM ใช้คิวเดียวกัน เรียงตามลำดับที่เพิ่ม</p></div>
+        <div><strong id="queue-title">กำลังโหลดคิว</strong><p id="queue-subtitle">MM02, ME12, ME15 และ BOM ใช้คิวเดียวกัน เรียงตามลำดับที่เพิ่ม</p></div>
       </div>
       <div class="queue-controls">
         <button id="queue-pause" class="button secondary" title="งานปัจจุบันทำต่อ แต่ยังไม่เริ่มงานถัดไป">พักคิว</button>
@@ -33,7 +33,7 @@
     <p id="page-error" class="notice error" role="alert" hidden></p>
 
     <nav class="tabs" role="tablist" aria-label="ประเภทงาน">
-      <button id="tab-mm02" class="tab active" role="tab" aria-selected="true" aria-controls="panel-mm02" data-tab="mm02">Characteristic Update <span>MM02 / ME12</span></button>
+      <button id="tab-mm02" class="tab active" role="tab" aria-selected="true" aria-controls="panel-mm02" data-tab="mm02">Characteristic Update <span>MM02 / ME12 / ME15</span></button>
       <button id="tab-bom" class="tab" role="tab" aria-selected="false" aria-controls="panel-bom" tabindex="-1" data-tab="bom">SAP BOM Upload <span>CS01</span></button>
     </nav>
 
@@ -54,6 +54,7 @@
                 <option value="country_region">Country/Region Key</option>
                 <option value="melamine_color">Melamine Color</option>
                 <option value="info_record_tolerance">Info Record - Tolerance</option>
+                <option value="info_record_flag">Info Record - Flag</option>
                 <option value="min_max_stock">Min-Max Stock</option>
               </select>
             </label>
@@ -92,7 +93,7 @@
           <p class="task-zone-empty" data-group-empty>ยังไม่มีงานกำลังทำในแท็บนี้</p>
         </section>
         <section class="task-zone zone-queued" data-group="queued" aria-labelledby="mm02-queued-title">
-          <header class="task-zone-heading"><div><h4 id="mm02-queued-title">อยู่ในคิว <span class="count-badge" data-group-count>0</span></h4><p>เรียงตามลำดับที่เพิ่ม · หมายเลขคิวรวมทั้ง MM02, ME12 และ BOM</p></div></header>
+          <header class="task-zone-heading"><div><h4 id="mm02-queued-title">อยู่ในคิว <span class="count-badge" data-group-count>0</span></h4><p>เรียงตามลำดับที่เพิ่ม · หมายเลขคิวรวมทั้ง MM02, ME12, ME15 และ BOM</p></div></header>
           <div class="task-list"></div>
           <p class="task-zone-empty" data-group-empty>ไม่มีงานรอในคิวของแท็บนี้</p>
         </section>
@@ -138,7 +139,7 @@
           <p class="form-notice notice" role="status" hidden></p>
         </form>
       </section>
-      <div class="task-list-heading"><h3>Tasks ของ SAP BOM Upload <span class="task-count-label">แสดง <span id="bom-count">0</span> งาน</span></h3><span>MM02, ME12 และ BOM รันทีละ task</span></div>
+      <div class="task-list-heading"><h3>Tasks ของ SAP BOM Upload <span class="task-count-label">แสดง <span id="bom-count">0</span> งาน</span></h3><span>MM02, ME12, ME15 และ BOM รันทีละ task</span></div>
       <div id="bom-cards" class="task-zones" hidden>
         <section class="task-zone zone-running" data-group="running" aria-labelledby="bom-running-title">
           <header class="task-zone-heading"><div><h4 id="bom-running-title">กำลังทำ <span class="count-badge" data-group-count>0</span></h4><p>ติดตาม progress และหยุดงานได้จากการ์ด</p></div></header>
@@ -146,7 +147,7 @@
           <p class="task-zone-empty" data-group-empty>ยังไม่มีงานกำลังทำในแท็บนี้</p>
         </section>
         <section class="task-zone zone-queued" data-group="queued" aria-labelledby="bom-queued-title">
-          <header class="task-zone-heading"><div><h4 id="bom-queued-title">อยู่ในคิว <span class="count-badge" data-group-count>0</span></h4><p>เรียงตามลำดับที่เพิ่ม · หมายเลขคิวรวมทั้ง MM02, ME12 และ BOM</p></div></header>
+          <header class="task-zone-heading"><div><h4 id="bom-queued-title">อยู่ในคิว <span class="count-badge" data-group-count>0</span></h4><p>เรียงตามลำดับที่เพิ่ม · หมายเลขคิวรวมทั้ง MM02, ME12, ME15 และ BOM</p></div></header>
           <div class="task-list"></div>
           <p class="task-zone-empty" data-group-empty>ไม่มีงานรอในคิวของแท็บนี้</p>
         </section>
