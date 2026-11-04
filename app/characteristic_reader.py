@@ -6,6 +6,17 @@ from pathlib import Path
 from openpyxl import load_workbook
 
 
+VALUE_HEADERS = {
+    "paper": "Paper",
+    "vendor": "Vendor code",
+    "raw_paper_vendor": "Vendor code",
+    "country_region": "Country code",
+    "raw_paper_country": "Country code",
+    "edgeband_vendor": "Vendor code",
+    "melamine_color": "Melamine Color",
+}
+
+
 @dataclass
 class CharacteristicItem:
     row_number: int
@@ -74,15 +85,7 @@ class CharacteristicColumns:
 
 
 def _resolve_columns(sheet, format_name: str) -> CharacteristicColumns:
-    expected_value_header = {
-        "paper": "Paper",
-        "vendor": "Vendor code",
-        "raw_paper_vendor": "Vendor code",
-        "country_region": "Country code",
-        "raw_paper_country": "Country code",
-        "edgeband_vendor": "Vendor code",
-        "melamine_color": "Melamine Color",
-    }.get(format_name, "Paper")
+    expected_value_header = VALUE_HEADERS.get(format_name, "Paper")
 
     for row in range(1, min(sheet.max_row, 10) + 1):
         headers: dict[str, int] = {}

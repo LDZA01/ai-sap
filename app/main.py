@@ -10,7 +10,7 @@ from typing import Literal
 from uuid import uuid4
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -19,6 +19,7 @@ from app.characteristic_process import read_logon_config
 from app.characteristic_reader import load_characteristics
 from app.config_reader import read_config
 from app.info_record_reader import INFO_RECORD_FORMAT, load_info_records
+from app.input_templates import TEMPLATES, build_logon_template, build_template, template_specs
 from app.min_max_stock_reader import MIN_MAX_STOCK_FORMAT, load_min_max_stock
 from app.task_queue import TaskQueue
 from app.task_store import DETAIL_PAGE_SIZE
@@ -92,8 +93,26 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
     @application.get("/", response_class=HTMLResponse)
     async def index(request: Request):
         return templates.TemplateResponse(
-            request=request, name="index.html", context={"asset_versions": asset_versions},
+            request=request, name="index.html",
+            context={"asset_versions": asset_versions, "input_templates": template_specs()},
             headers={"Cache-Control": "no-store"},
+        )
+
+    @application.get("/api/templates/{format_name}")
+    async def download_template(format_name: str):
+        if format_name == "logon_config":
+            filename = "Template_SAP_Logon_Config.xlsx"
+            content = await asyncio.to_thread(build_logon_template)
+        else:
+            spec = TEMPLATES.get(format_name)
+            if spec is None:
+                raise HTTPException(404, "ไม่พบ Template สำหรับประเภทนี้")
+            filename = spec.filename
+            content = await asyncio.to_thread(build_template, format_name)
+        return Response(
+            content=content,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
 
     def prepare_task(kind, config_file, source_file, format_name, row_limit):

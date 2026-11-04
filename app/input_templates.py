@@ -1,0 +1,233 @@
+"""Download-only templates; SAP execution and upload validation stay in their readers."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from functools import lru_cache
+from io import BytesIO
+
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+
+from app.bom_reader import OUTPUT_COLUMNS, REQUIRED_COLUMNS
+from app.characteristic_reader import VALUE_HEADERS
+from app.info_record_reader import INFO_RECORD_FORMAT, REQUIRED_HEADERS as INFO_HEADERS
+from app.min_max_stock_reader import MIN_MAX_STOCK_FORMAT, REQUIRED_HEADERS as STOCK_HEADERS
+
+
+@dataclass(frozen=True)
+class Column:
+    example: str | int | float
+    guidance: str
+    kind: str = "text"
+    required: bool = True
+    purpose: str = "lookup"
+
+
+@dataclass(frozen=True)
+class InputTemplate:
+    title: str
+    filename: str
+    summary: str
+    columns: dict[str, Column]
+
+
+STATUS = Column("", "เว้นว่าง ระบบบันทึกผลให้; แถวที่มี Success จะถูกข้าม", "output", False)
+MATERIAL = Column("MAT000001", "รหัส Material ที่มีอยู่จริงใน SAP; เก็บเป็น Text เพื่อรักษาเลขศูนย์นำหน้า")
+COLORS = {
+    "lookup": ("D9D9D9", "FFFFFF", "ค้นหา / ระบุรายการ"),
+    "update": ("C6E0B4", "E2EFDA", "ค่าที่กรอกใน SAP"),
+    "output": ("E7E6E6", "F2F2F2", "ผลลัพธ์จากระบบ"),
+}
+
+
+def _characteristic(title: str, format_name: str, example: str, guidance: str) -> InputTemplate:
+    return InputTemplate(title, f"Template_{format_name}.xlsx", guidance + " · Status เว้นว่าง", {
+        "Item": MATERIAL,
+        VALUE_HEADERS[format_name]: Column(example, guidance, purpose="update"),
+        "Status": STATUS,
+    })
+
+
+TEMPLATES = {
+    "paper": _characteristic("Paper Y/N", "paper", "Yes", "Paper ใช้ Yes / No / E ตามค่าที่ต้องการใน SAP"),
+    "vendor": _characteristic("Vendor", "vendor", "00100509", "กรอก Vendor code เป็นรหัสผู้ขาย ไม่ใช่ชื่อบริษัท"),
+    "edgeband_vendor": _characteristic("Edgeband Vendor", "edgeband_vendor", "00100509", "กรอก Vendor code เป็นรหัสผู้ขายสำหรับ Edgeband"),
+    "country_region": _characteristic("Country/Region Key", "country_region", "TH", "กรอก Country code เช่น TH หรือ CN ไม่ใช่ชื่อประเทศ"),
+    "melamine_color": _characteristic("Melamine Color", "melamine_color", "White", "กรอกชื่อสีใน Melamine Color ตามค่าที่ต้องการ"),
+    INFO_RECORD_FORMAT: InputTemplate(
+        "Info Record - Tolerance", "Template_Info_Record_Tolerance.xlsx",
+        "Plnt เว้นว่างได้ · Tax Code ว่าง = คงค่าเดิมใน SAP · tolerance ต้องมีค่า รวมถึง 0",
+        dict(zip(INFO_HEADERS, (
+            Column("5300121689", "รหัส Info Record ที่มีอยู่จริงใน SAP"),
+            MATERIAL,
+            Column("00100509", "รหัส Supplier; เก็บเป็น Text เพื่อรักษาเลขศูนย์นำหน้า"),
+            Column("SHO1", "รหัส Purchasing Organization"),
+            Column("PPM1", "ต้องมีหัวคอลัมน์นี้; ค่าว่างจะล้าง Plant ในหน้าค้นหา SAP", required=False),
+            Column(30, "ค่า Overdelivery ใหม่ เป็นตัวเลขตั้งแต่ 0; กรอก 30 หมายถึง 30% ไม่ต้องตั้งรูปแบบเปอร์เซ็นต์", "number", purpose="update"),
+            Column(30, "ค่า Underdelivery ใหม่ เป็นตัวเลขตั้งแต่ 0; ห้ามเว้นว่าง", "number", purpose="update"),
+        ))) | {
+            "Tax Code": Column("V7", "กรอกเมื่อประสงค์เปลี่ยน Tax Code; ว่างจะคงค่าเดิมใน SAP", required=False, purpose="update"),
+            "Status": STATUS,
+        },
+    ),
+    MIN_MAX_STOCK_FORMAT: InputTemplate(
+        "Min-Max Stock", "Template_Min_Max_Stock.xlsx",
+        "Material และ Plant ต้องมีค่าทุกแถว · Min / Max เป็นตัวเลขตั้งแต่ 0 · Status เว้นว่าง",
+        dict(zip(STOCK_HEADERS, (
+            MATERIAL,
+            Column("PPM1", "Plant ของแต่ละแถว จำเป็นต้องกรอก; Material เดียวกันใส่หลาย Plant แยกแถวได้"),
+            Column(50, "ค่า Min / Reorder Point เป็นตัวเลขตั้งแต่ 0; ห้ามเว้นว่าง", "number", purpose="update"),
+            Column(150, "ค่า Max / Maximum Stock Level เป็นตัวเลขตั้งแต่ 0; ห้ามเว้นว่าง", "number", purpose="update"),
+        ))) | {"Status": STATUS},
+    ),
+    "bom": InputTemplate(
+        "SAP BOM Upload", "Template_BOM_Data.xlsx",
+        "หนึ่งแถวต่อ Component · Material / Plant / BOM_Usage / Valid_From เดียวกันรวมเป็นหนึ่งกลุ่ม BOM",
+        dict(zip(REQUIRED_COLUMNS, (
+            MATERIAL,
+            Column("PPM1", "Plant ที่สร้าง BOM"),
+            Column("1", "รหัส BOM Usage"),
+            Column("01.11.2026", "วันที่เริ่มใช้ รูปแบบ DD.MM.YYYY"),
+            Column("COMP000001", "รหัส Component ที่มีอยู่จริงใน SAP", purpose="update"),
+            Column(2, "จำนวน Component เป็นตัวเลข", "number", purpose="update"),
+            Column("L", "รหัส Item Category ตาม SAP เช่น L", purpose="update"),
+        ))) | {
+            "Component_UOM": Column("PC", "หน่วยนับ Component ตาม SAP; เว้นว่างได้", required=False, purpose="update"),
+        } | {name: Column("", "เว้นว่าง ระบบบันทึกผลให้", "output", False) for name in OUTPUT_COLUMNS},
+    ),
+}
+
+
+def template_specs() -> dict:
+    """The page and downloads use the same column descriptions."""
+    return {
+        key: {"title": spec.title, "summary": spec.summary, "headers": list(spec.columns)}
+        for key, spec in TEMPLATES.items()
+    }
+
+
+@lru_cache(maxsize=1)
+def build_logon_template() -> bytes:
+    """Public defaults only; never copy credentials or read a user's config at runtime."""
+    workbook = Workbook()
+    try:
+        sheet = workbook.active
+        sheet.title = "SAP Logon"
+        rows = (
+            ("SAP_LOGON_PATH", r"C:\Program Files\SAP\FrontEnd\SAPGUI\saplogon.exe"),
+            ("CONNECTION_NAME", "[91-QAS] SAP RISE S/4 HANA 1809"),
+            ("CLIENT", "240"),
+            ("USER", None),
+            ("PASSWORD", None),
+            ("LANGUAGE", "TH"),
+        )
+        for name, value in rows:
+            sheet.append([name, value])
+            key_cell, value_cell = sheet[sheet.max_row]
+            for cell in (key_cell, value_cell):
+                cell.font = Font(name="Calibri", size=11, color="000000")
+                cell.number_format = "@"
+                cell.alignment = Alignment(vertical="center", horizontal="left")
+            key_cell.fill = PatternFill("solid", fgColor="D9D9D9")
+            if name in {"USER", "PASSWORD"}:
+                value_cell.fill = PatternFill("solid", fgColor="E2EFDA")
+        sheet.column_dimensions["A"].width = 23
+        sheet.column_dimensions["B"].width = 65
+        sheet.sheet_format.defaultRowHeight = 15
+        output = BytesIO()
+        workbook.save(output)
+        return output.getvalue()
+    finally:
+        workbook.close()
+
+
+@lru_cache(maxsize=len(TEMPLATES))
+def build_template(format_name: str) -> bytes:
+    """Keep at most one small workbook per format in memory, never in task storage."""
+    spec = TEMPLATES[format_name]
+    workbook = Workbook()
+    try:
+        data = workbook.active
+        data.title = "Data"
+        data.append(list(spec.columns))
+        data.freeze_panes = "A2"
+        data.sheet_view.showGridLines = True
+        data.sheet_format.defaultRowHeight = 15
+        data.row_dimensions[1].height = 15
+        border = Border(bottom=Side(style="hair", color="D9D9D9"), right=Side(style="hair", color="D9D9D9"))
+        for index, (name, column) in enumerate(spec.columns.items(), 1):
+            heading_color, body_color, _ = COLORS["output" if column.kind == "output" else column.purpose]
+            letter = get_column_letter(index)
+            header = data.cell(1, index)
+            header.font = Font(name="Calibri", size=11, bold=column.purpose == "update", color="000000")
+            header.fill = PatternFill("solid", fgColor=heading_color)
+            header.alignment = Alignment(vertical="center", horizontal="left")
+            header.border = border
+            dimension = data.column_dimensions[letter]
+            dimension.width = {
+                "Item": 18, "Material": 18, "Component": 18,
+                "Plant": 8, "Plnt": 8, "POrg": 8,
+            }.get(name, max(10, min(22, len(name) + 3)))
+            number_format = "0.########" if column.kind == "number" else "@"
+            dimension.number_format = number_format
+            dimension.fill = PatternFill("solid", fgColor=body_color)
+            dimension.font = Font(name="Calibri", size=11, color="000000")
+            alignment = Alignment(horizontal="center" if column.kind == "number" else "left", vertical="center")
+            dimension.alignment = alignment
+            # Explicit blank cells cover initial entry/paste; column defaults cover further rows.
+            # No example data or instructions can accidentally be submitted as SAP input.
+            for row in range(2, 202):
+                cell = data.cell(row, index)
+                cell.number_format = number_format
+                cell.font = Font(name="Calibri", size=11, color="000000")
+                cell.fill = PatternFill("solid", fgColor=body_color)
+                cell.alignment = alignment
+                cell.border = border
+
+        guide = workbook.create_sheet("คำแนะนำ")
+        guide.sheet_view.showGridLines = False
+        guide.append([spec.title])
+        guide.append(["วิธีใช้", "กรอกข้อมูลในชีต Data ตั้งแต่แถว 2; ก่อนบันทึกให้เลือกชีต Data เป็นชีตที่เปิดอยู่"])
+        guide.append(["หัวคอลัมน์", "คงชื่อหัวคอลัมน์ตาม Template; แถวว่างจะถูกข้าม และเพิ่มข้อมูลได้เกิน 200 แถว"])
+        guide.append(["รหัส", "ช่องรหัสตั้งเป็น Text; หากคัดลอกจากไฟล์อื่นให้วางเฉพาะค่า (Paste Values)"])
+        guide.append(["ไฟล์", "บันทึกเป็น .xlsx ที่ระบบอ่านได้; ไฟล์ที่เข้ารหัส/จำกัดสิทธิ์ IRM อาจยังอ่านไม่ได้"])
+        guide.append(["ก่อนเข้าคิว", "เลือกประเภทให้ตรง อัปโหลดไฟล์ Config และไฟล์ข้อมูล กดตรวจไฟล์ แล้วเพิ่มเข้าคิว"])
+        guide.append(["ตัวอย่าง", "ค่าด้านล่างใช้ประกอบคำอธิบายเท่านั้น ต้องเปลี่ยนเป็นรหัสและค่าจริงของคุณ"])
+        guide.append(["ข้อควรรู้", spec.summary])
+        guide.append(["สีคอลัมน์", "เทา = ค้นหา / ระบุรายการ · เขียวอ่อน = ค่าที่กรอกใน SAP · เทาจาง = ผลลัพธ์จากระบบ"])
+        guide.append([])
+        guide.append(["คอลัมน์", "การใช้งาน", "ต้องกรอกค่า", "ตัวอย่างเท่านั้น", "คำอธิบาย"])
+        for name, column in spec.columns.items():
+            _, _, purpose = COLORS["output" if column.kind == "output" else column.purpose]
+            guide.append([name, purpose, "ผลลัพธ์ — เว้นว่าง" if column.kind == "output" else "จำเป็น" if column.required else "เว้นว่างได้",
+                          column.example, column.guidance])
+        for row in guide:
+            for cell in row:
+                cell.font = Font(name="Calibri", size=11, color="000000")
+                cell.alignment = Alignment(vertical="top", wrap_text=True)
+        guide.merge_cells("A1:E1")
+        for row_number in range(2, 10):
+            guide.merge_cells(start_row=row_number, start_column=2, end_row=row_number, end_column=5)
+        for row_number in (1, 11):
+            for cell in guide[row_number]:
+                cell.fill = PatternFill("solid", fgColor="D9D9D9")
+                cell.font = Font(name="Calibri", bold=True, color="000000", size=11)
+        for row_number, column in enumerate(spec.columns.values(), 12):
+            heading_color, body_color, _ = COLORS["output" if column.kind == "output" else column.purpose]
+            for cell in guide[row_number]:
+                cell.fill = PatternFill("solid", fgColor=heading_color if cell.column < 3 else body_color)
+                cell.border = border
+        for letter, width in {"A": 24, "B": 22, "C": 20, "D": 24, "E": 58}.items():
+            guide.column_dimensions[letter].width = width
+        for row_number in range(2, guide.max_row + 1):
+            guide.row_dimensions[row_number].height = 24 if row_number < 11 else 32
+        guide.row_dimensions[1].height = 18
+        guide.row_dimensions[10].height = 8
+        guide.freeze_panes = "A12"
+        workbook.active = 0
+        output = BytesIO()
+        workbook.save(output)
+        return output.getvalue()
+    finally:
+        workbook.close()

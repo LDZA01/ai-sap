@@ -2,7 +2,7 @@
 
 (() => {
   const formats = {paper: 'Paper Y/N', vendor: 'Vendor', raw_paper_vendor: 'Raw Paper Vendor', raw_paper_country: 'Raw Paper Country', edgeband_vendor: 'Edgeband Vendor', country_region: 'Country/Region Key', melamine_color: 'Melamine Color', info_record_tolerance: 'Info Record - Tolerance · ME12', min_max_stock: 'Min-Max Stock', bom: 'SAP BOM Upload'};
-  const columns = {paper: 'Paper', vendor: 'Vendor code', raw_paper_vendor: 'Vendor code', raw_paper_country: 'Country code', edgeband_vendor: 'Vendor code', country_region: 'Country code', melamine_color: 'Melamine Color', info_record_tolerance: 'Info Rec., Material, Supplier, POrg, Plnt, New Overdel. Tol., New Underdel. Tol., Tax Code', min_max_stock: 'Material, Plant, Min, Max'};
+  const inputTemplates = JSON.parse(document.getElementById('input-template-specs').textContent);
   const stateLabels = {queued: 'รอคิว', running: 'กำลังทำ', stopping: 'กำลังหยุด…', completed: 'เสร็จแล้ว', stopped: 'หยุดแล้ว', cancelled: 'ยกเลิกแล้ว', failed: 'เกิดข้อผิดพลาด', interrupted: 'งานถูกขัดจังหวะ'};
   const activeStates = new Set(['queued', 'running', 'stopping']);
   const tabHashes = {mm02: '#updates', bom: '#bom'};
@@ -162,9 +162,11 @@
         const format = form.elements.format_name.value;
         const isInfoRecord = format === 'info_record_tolerance';
         const isMinMaxStock = format === 'min_max_stock';
-        document.getElementById('mm02-columns').textContent = isInfoRecord || isMinMaxStock
-          ? 'คอลัมน์: ' + columns[format] + ' · ระบบเพิ่ม Status ในไฟล์ผลลัพธ์ให้'
-          : 'คอลัมน์: Item, ' + columns[format] + ', Status';
+        const spec = inputTemplates[format];
+        document.getElementById('mm02-columns').textContent = 'คอลัมน์: ' + spec.headers.join(', ');
+        const templateLink = document.getElementById('mm02-template-download');
+        templateLink.href = '/api/templates/' + encodeURIComponent(format);
+        templateLink.textContent = '↓ ดาวน์โหลด Template · ' + spec.title;
         document.getElementById('update-title').textContent = isInfoRecord ? 'Info Record - Tolerance' : isMinMaxStock ? 'Min-Max Stock' : 'Characteristic Update';
         document.getElementById('update-transaction').textContent = isInfoRecord ? 'ME12' : 'MM02';
         document.getElementById('update-file-label').textContent = isInfoRecord ? 'Info Record Excel' : isMinMaxStock ? 'Min-Max Stock Excel' : 'Characteristic Excel';
