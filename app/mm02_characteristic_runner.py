@@ -84,6 +84,8 @@ class Mm02CharacteristicRunner:
             self._set_raw_paper_country_value(item.value)
         elif format_name == "country_region":
             self._set_country_region_value(item.value)
+        elif format_name == "hpl_color_code":
+            self._set_lookup_characteristic_value("HPL Color code", item.value, exact_value=True)
         elif format_name == "melamine_color":
             self._set_text_characteristic(
                 "Melamine Top / Main Color",
@@ -482,16 +484,21 @@ class Mm02CharacteristicRunner:
         return expected in tokens
 
     def _set_vendor_value(self, value: str) -> None:
-        vendor_code = value.strip()
-        if not vendor_code:
-            self.log.info("Skip blank value for Vendor")
+        self._set_lookup_characteristic_value("Vendor", value)
+
+    def _set_lookup_characteristic_value(self, characteristic_name: str, value: str, *, exact_value: bool = False) -> None:
+        search_value = value.strip()
+        if not search_value:
+            if exact_value:
+                raise ValueError(f"{characteristic_name} must not be blank")
+            self.log.info("Skip blank value for %s", characteristic_name)
             return
 
         session = self.sap.session
         table_id = FIELD_IDS["characteristic_table"]
         table = session.findById(table_id)
-        expected = "vendor"
-        # Follow Country/Region's name lookup without changing the shared helpers.
+        expected = " ".join(characteristic_name.split()).casefold()
+        # Preserve Vendor's name lookup, also used by HPL Color code.
         positions = [None, 0]
         seen = set()
         while positions:
@@ -501,8 +508,16 @@ class Mm02CharacteristicRunner:
                 table = session.findById(table_id)  # Scrolling can recreate the table.
             first = int(table.VerticalScrollbar.Position)
             if first in seen:
+                # The current viewport was inspected before scanning from the top.
+                # Resume past it if reached again, rather than ending the scan early.
+                if requested == first:
+                    following = min(first + int(table.VisibleRowCount), int(table.VerticalScrollbar.Maximum))
+                    if following > first:
+                        positions.append(following)
                 continue
             seen.add(first)
+            if requested is None and first == 0:
+                positions.clear()  # No need to inspect the top page twice.
             visible_rows = int(table.VisibleRowCount)
             for visible_row in range(visible_rows):
                 name_cell = None
@@ -515,18 +530,21 @@ class Mm02CharacteristicRunner:
                 value_id = f"{FIELD_IDS['characteristic_table']}/{FIELD_IDS['characteristic_value'].format(row=visible_row)}"
                 value_cell = session.findById(value_id)
                 if not value_cell.Changeable:
-                    raise RuntimeError("Vendor value field is not editable")
+                    raise RuntimeError(f"{characteristic_name} value field is not editable")
                 value_cell.SetFocus()
                 try:
                     value_cell.CaretPosition = 0
                 except Exception:
                     pass
                 if " ".join(str(name_cell.Text or "").split()).casefold() != expected:
-                    raise RuntimeError("Characteristic changed before opening Vendor value help")
-                self.log.info("Opening Vendor matched by name at scroll=%s visible_row=%s",
-                              first, visible_row)
+                    raise RuntimeError(f"Characteristic changed before opening {characteristic_name} value help")
+                self.log.info("Opening %s matched by name at scroll=%s visible_row=%s",
+                              characteristic_name, first, visible_row)
                 self._open_value_help_from_screen()
-                self._search_and_select_value_help(vendor_code)
+                if exact_value:
+                    self._search_and_select_value_help(search_value, exact=True)
+                else:
+                    self._search_and_select_value_help(search_value)
                 return
             if requested is None and first != 0:
                 continue
@@ -534,7 +552,7 @@ class Mm02CharacteristicRunner:
             if following > first:
                 positions.append(following)
 
-        raise RuntimeError("Cannot find characteristic field: Vendor")
+        raise RuntimeError(f"Cannot find characteristic field: {characteristic_name}")
 
     def _set_raw_paper_vendor_value(self, value: str) -> None:
         vendor_code = value.strip()
@@ -637,7 +655,7 @@ class Mm02CharacteristicRunner:
             "Cannot open value help for characteristic field: Edgeband Vendor"
         )
 
-    def _search_and_select_value_help(self, search_text: str) -> None:
+    def _search_and_select_value_help(self, search_text: str, *, exact: bool = False) -> None:
         self.sap.session.findById("wnd[1]/tbar[0]/btn[71]").Press()
         time.sleep(0.2)
         search_field = self.sap.session.findById("wnd[2]/usr/txtCLHP-CR_STATUS_TEXT")
@@ -648,16 +666,55 @@ class Mm02CharacteristicRunner:
             pass
         self.sap.session.findById("wnd[2]").sendVKey(0)
         time.sleep(0.3)
-        result_text = self._value_help_row_text(0)
-        if result_text and search_text.strip().lower() not in result_text.lower():
-            raise RuntimeError(f"Vendor search did not return {search_text}; first result was: {result_text}")
-        option = self.sap.session.findById(FIELD_IDS["value_option"].format(row=0))
+        if exact:
+            option_row = self._exact_value_help_row(search_text)
+        else:
+            option_row = 0
+            result_text = self._value_help_row_text(0)
+            if result_text and search_text.strip().lower() not in result_text.lower():
+                raise RuntimeError(f"Vendor search did not return {search_text}; first result was: {result_text}")
+        option = self.sap.session.findById(FIELD_IDS["value_option"].format(row=option_row))
         try:
             option.Press()
         except Exception:
             option.Selected = True
         option.SetFocus()
+        if exact and not option.Selected:
+            raise RuntimeError("Exact value help option was not selected")
         self.sap.session.findById("wnd[1]/tbar[0]/btn[8]").Press()
+        if exact:
+            self.sap.dismiss_scripting_warning()
+            if self.sap.session.findById("wnd[1]", False) is not None:
+                raise RuntimeError("Value help did not close after selecting the exact code")
+            message = self.sap.status_bar()
+            if message.status in {"E", "A"}:
+                raise RuntimeError(message.message or message.result or "SAP rejected the selected code")
+
+    def _exact_value_help_row(self, expected_value: str) -> int:
+        """Check the code column itself; a matching description/prefix is insufficient."""
+        session = self.sap.session
+        table_id = "wnd[1]/usr/tblSAPLCTMSVALUE_S"
+        table = session.findById(table_id)
+        expected = " ".join(expected_value.split()).casefold()
+        visible_rows = min(int(table.VisibleRowCount), int(table.RowCount))
+        column_count = int(table.Columns.Count)
+        observed = []
+        for row in range(visible_rows):
+            for column in range(column_count):
+                # Value help uses ATWRT on the observed HPL screen. MWERT belongs
+                # to the main characteristic value, but is supported on other layouts.
+                for field in ("txtRCTMS-ATWRT", "ctxtRCTMS-ATWRT", "txtRCTMS-MWERT", "ctxtRCTMS-MWERT"):
+                    cell = session.findById(f"{table_id}/{field}[{column},{row}]", False)
+                    if cell is None:
+                        continue
+                    actual = str(cell.Text or "")
+                    if actual and len(observed) < 5 and actual not in observed:
+                        observed.append(actual)
+                    if " ".join(actual.split()).casefold() == expected:
+                        self.log.info("Exact value help match row=%s value=%s", row, actual)
+                        return row
+        self.log.warning("No exact value help code: expected=%r visible_codes=%r", expected_value, observed)
+        raise RuntimeError(f"Value help search did not return an exact code: {expected_value}")
 
     def _value_help_row_text(self, row: int) -> str:
         table = self.sap.session.findById("wnd[1]/usr/tblSAPLCTMSVALUE_S")

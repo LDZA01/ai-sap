@@ -14,6 +14,7 @@ VALUE_HEADERS = {
     "raw_paper_country": "Country code",
     "edgeband_vendor": "Vendor code",
     "melamine_color": "Melamine Color",
+    "hpl_color_code": "HPL Color code",
 }
 
 
