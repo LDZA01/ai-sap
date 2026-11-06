@@ -56,6 +56,7 @@ TEMPLATES = {
     "edgeband_vendor": _characteristic("Edgeband Vendor", "edgeband_vendor", "00100509", "กรอก Vendor code เป็นรหัสผู้ขายสำหรับ Edgeband"),
     "country_region": _characteristic("Country/Region Key", "country_region", "TH", "กรอก Country code เช่น TH หรือ CN ไม่ใช่ชื่อประเทศ"),
     "melamine_color": _characteristic("Melamine Color", "melamine_color", "White", "กรอกชื่อสีใน Melamine Color ตามค่าที่ต้องการ"),
+    "hpl_color_code": _characteristic("HPL Color code", "hpl_color_code", "PL 1114 T", "กรอกรหัส HPL Color code ให้ครบตามรายการใน SAP; ระบบค้นหาชื่อ characteristic และเลือกรหัสที่ตรงกัน"),
     INFO_RECORD_FORMAT: InputTemplate(
         "Info Record - Tolerance", "Template_Info_Record_Tolerance.xlsx",
         "Plnt เว้นว่างได้ · Tax Code ว่าง = คงค่าเดิมใน SAP · tolerance ต้องมีค่า รวมถึง 0",

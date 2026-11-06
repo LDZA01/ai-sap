@@ -1,7 +1,7 @@
 'use strict';
 
 (() => {
-  const formats = {paper: 'Paper Y/N', vendor: 'Vendor', raw_paper_vendor: 'Raw Paper Vendor', raw_paper_country: 'Raw Paper Country', edgeband_vendor: 'Edgeband Vendor', country_region: 'Country/Region Key', melamine_color: 'Melamine Color', info_record_tolerance: 'Info Record - Tolerance · ME12', info_record_flag: 'Info Record - Flag · ME15', min_max_stock: 'Min-Max Stock', bom: 'SAP BOM Upload'};
+  const formats = {paper: 'Paper Y/N', vendor: 'Vendor', raw_paper_vendor: 'Raw Paper Vendor', raw_paper_country: 'Raw Paper Country', edgeband_vendor: 'Edgeband Vendor', country_region: 'Country/Region Key', melamine_color: 'Melamine Color', hpl_color_code: 'HPL Color code', info_record_tolerance: 'Info Record - Tolerance · ME12', info_record_flag: 'Info Record - Flag · ME15', min_max_stock: 'Min-Max Stock', bom: 'SAP BOM Upload'};
   const inputTemplates = JSON.parse(document.getElementById('input-template-specs').textContent);
   const stateLabels = {queued: 'รอคิว', running: 'กำลังทำ', stopping: 'กำลังหยุด…', completed: 'เสร็จแล้ว', stopped: 'หยุดแล้ว', cancelled: 'ยกเลิกแล้ว', failed: 'เกิดข้อผิดพลาด', interrupted: 'งานถูกขัดจังหวะ'};
   const activeStates = new Set(['queued', 'running', 'stopping']);

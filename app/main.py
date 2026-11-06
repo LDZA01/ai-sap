@@ -26,7 +26,7 @@ from app.task_queue import TaskQueue
 from app.task_store import DETAIL_PAGE_SIZE
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-FORMATS = {"paper", "vendor", "raw_paper_vendor", "raw_paper_country", "edgeband_vendor", "country_region", "melamine_color", INFO_RECORD_FORMAT, INFO_RECORD_FLAG_FORMAT, MIN_MAX_STOCK_FORMAT}
+FORMATS = {"paper", "vendor", "raw_paper_vendor", "raw_paper_country", "edgeband_vendor", "country_region", "melamine_color", "hpl_color_code", INFO_RECORD_FORMAT, INFO_RECORD_FLAG_FORMAT, MIN_MAX_STOCK_FORMAT}
 
 
 def _load_update_rows(path, format_name, row_limit=None):

@@ -50,7 +50,7 @@ you can enqueue; it is explicit even though one worker is normally Uvicorn's def
 ### Download input templates
 
 Each visible Update Format has a **Download Template** button that follows the selected
-format: Paper Y/N, Vendor, Edgeband Vendor, Country/Region Key, Melamine Color,
+format: Paper Y/N, Vendor, Edgeband Vendor, Country/Region Key, Melamine Color, HPL Color code,
 Info Record - Tolerance, Info Record - Flag and Min-Max Stock. The BOM tab provides its own data template.
 The existing BOM Config Template remains available separately.
 
@@ -75,6 +75,30 @@ per-format cache. It does not store downloads in SQLite or task directories and 
 dependencies. Template headers reuse the existing readers' column definitions; the UI
 column hint and download guidance use the same template metadata. Hidden Raw Paper
 formats remain hidden, and the existing upload validation, queue and SAP steps are unchanged.
+
+### HPL Color code (MM02)
+
+Select **HPL Color code** in Characteristic Update. The Excel columns are `Item`
+(Material), `HPL Color code` (the full SAP code), and `Status` (leave blank for new rows).
+Download its template using the existing button; it includes the same Data/instructions
+layout, Text formatting and colour conventions as the other characteristic templates.
+It uses the shared SAP Logon Config, validation, Row Limit, queue, stop and result downloads.
+
+The standard MM02/Classification sequence is unchanged. Locate the exact characteristic
+description **HPL Color code** (case and extra whitespace ignored), checking the current
+viewport first, then scanning from the top as needed. Both `ctxtRCTMS-MNAME` and
+`txtRCTMS-MNAME` layouts are supported. Focus the editable value on that matched row,
+recheck its name, open value help, Find the Excel code and select an exact match from
+the visible results' `RCTMS-ATWRT` code column (or `RCTMS-MWERT` on other layouts).
+A matching description or code prefix
+alone is insufficient. An unreadable/missing code, missing characteristic, blank input,
+pending value-help dialog or SAP error stops that row before Save and uses the existing
+MM02 error/reset handling. No fallback to a fixed characteristic row or direct text entry.
+
+Vendor's existing name lookup is extracted into the shared lookup setter, retaining
+its blank handling and value-help selection. The stricter result check is enabled only
+for HPL Color code; Country/Region, Paper, Melamine, Edgeband and Raw Paper setters are
+unchanged. The name scan continues beyond a viewport previously checked at the start.
 
 ### Info Record - Tolerance (ME12)
 
