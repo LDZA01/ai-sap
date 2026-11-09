@@ -143,6 +143,15 @@ Info Records (POrg/Plnt may differ). Output files use the `_me12_result.xlsx` su
 The SAP sequence follows the supplied `ME12.vbs`: enter ME12, fill Supplier, Material,
 POrg, Plnt and Info Record, Enter, press toolbar button 7, fill underdelivery then
 overdelivery, fill Tax Code when provided, and save with `sendVKey(11)`.
+During lookup, follow `ME12_rec_morecase.vbs`: the status-bar warnings **Material ...
+flagged for deletion** and **Supplier ... blocked** permit an additional Enter before
+opening Purchasing Data. The message must be type `W` and refer to the current row's
+Material/Supplier (numeric leading zeros are ignored). Each known warning can be
+acknowledged once, at most two extra Enter keys if both occur on one row. A repeated
+warning is accepted as stale status text only when Purchasing Data is available and enabled.
+Other warnings, SAP error/abort messages and unexpected popups are not acknowledged;
+they use the existing row-error/reset flow. Rows without these warnings keep the original
+single-Enter lookup and delay. This change applies only to ME12, not ME15 or MM02.
 All three values are located by technical name and input type: `EINE-UNTTO` / `GuiTextField`,
 `EINE-UEBTO` / `GuiTextField`, and `EINE-MWSKZ` / `GuiCTextField`. Exactly one editable
 input must be found for each value being written; labels are excluded by their type.

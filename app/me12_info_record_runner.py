@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import time
 
 from app.info_record_reader import InfoRecordItem
@@ -62,6 +63,59 @@ class Me12InfoRecordRunner:
             raise InfoRecordRowError(f"{technical_name} field is not editable")
         return field
 
+    @staticmethod
+    def _lookup_warning(item: InfoRecordItem, message: SapMessage) -> str | None:
+        if message.status != "W":
+            return None
+        text = " ".join(message.message.split()).casefold().rstrip(".")
+        for pattern, identifier, kind in (
+            (r"material (.+) flagged for deletion", item.material, "material_deletion"),
+            (r"supplier (.+) blocked", item.supplier, "supplier_blocked"),
+        ):
+            match = re.fullmatch(pattern, text)
+            if match is None:
+                continue
+            actual = match[1]
+            expected = " ".join(identifier.split()).casefold()
+            # SAP can display numeric identifiers without Excel's leading zeros.
+            if actual.isdecimal() and expected.isdecimal():
+                actual, expected = actual.lstrip("0") or "0", expected.lstrip("0") or "0"
+            if actual == expected:
+                return kind
+        return None
+
+    def _acknowledge_lookup_warnings(self, item: InfoRecordItem, message: SapMessage) -> None:
+        """ME12_rec_morecase.vbs: Enter again for the two recorded lookup warnings."""
+        session = self.sap.session
+        acknowledged = set()
+        # Each known warning may be acknowledged once, including both on one row.
+        for _ in range(2):
+            if message.status != "W":
+                return
+            warning = self._lookup_warning(item, message)
+            if warning is None:
+                raise InfoRecordRowError(f"Unrecognised warning finding Info Record: {message.message}")
+            if warning in acknowledged:
+                raise InfoRecordRowError(f"ME12 lookup warning did not clear: {message.message}")
+            if session.findById("wnd[1]", False) is not None:
+                raise InfoRecordRowError("Unexpected SAP dialog during Info Record lookup")
+            acknowledged.add(warning)
+            self._stage(item, f"acknowledge_lookup_{warning}")
+            self.log.info("Row %s acknowledging ME12 lookup warning: %s", item.row_number, message.message)
+            session.findById("wnd[0]").sendVKey(0)
+            time.sleep(1)
+            message = self._check_status("Find Info Record after warning")
+            if session.findById("wnd[1]", False) is not None:
+                raise InfoRecordRowError("Unexpected SAP dialog after Info Record lookup warning")
+            # A warning may remain in the status bar after navigation succeeded.
+            # Only accept it if it was acknowledged and Purchasing Data is now available.
+            if self._lookup_warning(item, message) in acknowledged:
+                purchasing_data = session.findById(FIELD_IDS["purchasing_data"], False)
+                if purchasing_data is not None and purchasing_data.Changeable:
+                    return
+        if message.status == "W":
+            raise InfoRecordRowError(f"ME12 lookup warning did not clear: {message.message}")
+
     def _validate_tax_code(self, item: InfoRecordItem) -> None:
         """Follow ME12_Info_rec.vbs: validate, acknowledge the known warning, then Save."""
         session = self.sap.session
@@ -100,7 +154,8 @@ class Me12InfoRecordRunner:
         info_record.CaretPosition = len(item.info_record)
         session.findById("wnd[0]").sendVKey(0)
         time.sleep(1)
-        self._check_status("Find Info Record")
+        message = self._check_status("Find Info Record")
+        self._acknowledge_lookup_warnings(item, message)
 
         self._stage(item, "open_purchasing_data")
         session.findById(FIELD_IDS["purchasing_data"]).Press()
