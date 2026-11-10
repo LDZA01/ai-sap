@@ -75,7 +75,7 @@ TEMPLATES = {
     ),
     INFO_RECORD_FLAG_FORMAT: InputTemplate(
         "Info Record - Flag", "Template_Info_Record_Flag.xlsx",
-        "ตั้ง Deletion Flag ทั้ง General Data และ Purchasing Organization ตาม VBS · Info Rec. / Material จำเป็น · Supplier / POrg / Plnt เว้นว่างได้",
+        "ติ๊ก Deletion Flag ที่มีบนหน้าจอ (1 หรือ 2 ช่อง) · Info Rec. / Material จำเป็น · Supplier / POrg / Plnt เว้นว่างได้",
         dict(zip((*FLAG_HEADERS, *FLAG_OPTIONAL_HEADERS), (
             Column("5300147885", "รหัส Info Record ที่มีอยู่จริงใน SAP; ต้องกรอกทุกแถว"),
             MATERIAL,
