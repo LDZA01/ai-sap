@@ -188,11 +188,24 @@ is required. Download its data template from `/api/templates/info_record_flag`.
   Repeated Info Records or Materials are processed as separate rows; no grouping occurs.
 
 The dedicated ME15 runner follows `me15.vbs`: reset to ME15; fill Supplier, Material,
-POrg, optional Plant, and Info Record; focus Info Record and Enter; set both deletion
-flags `EINA-LOEKZ` (General Data) and `EINE-LOEKZ` (Purchasing Organization); focus the
-second flag; press toolbar Save (`wnd[0]/tbar[0]/btn[11]`). Both flags must be selected
-before saving. This format sets the flags to true; it does not toggle or clear them.
+POrg, optional Plant, and Info Record; focus Info Record and Enter; set the available deletion
+flags `EINA-LOEKZ` (**Complete info record**) and `EINE-LOEKZ` (**Purch. org. data**).
+Find them by technical name and `GuiCheckBox` type inside `wnd[0]/usr`, so layouts with
+one or both flags are supported without relying on their positions. Every available flag
+must be selected before pressing toolbar Save (`wnd[0]/tbar[0]/btn[11]`). A missing optional
+flag is skipped; no flags, duplicate matches or an unchecked non-editable flag cause a
+row error before Save. Focus the last editable flag when available. This format sets
+flags to true; it does not toggle or clear them. Log the number and names of selected flags.
 There are no per-row flag-value columns. The template instructions explain this action.
+
+ME15 lookup also acknowledges the same two known warnings as ME12: **Material ...
+flagged for deletion** and **Supplier ... blocked**. A type `W` message must match the
+current row's Material/Supplier, using the existing ME12 matcher. Each warning permits
+one extra Enter, with at most two extra Enter keys if both occur. A stale acknowledged
+warning is accepted only when at least one actual ME15 flag control exists and all
+available flags are editable or already selected. Unknown warnings, error/abort statuses, unexpected dialogs and warnings
+that remain unresolved use the existing row-error/reset flow. Normal lookup has no extra
+Enter or delay. The flag selection and Save sequence, and ME12/MM02 runners, are unchanged.
 
 The existing Info Record process loop is reused with an explicit format selection;
 existing callers default to ME12 tolerance with the same reader, runner, status writer

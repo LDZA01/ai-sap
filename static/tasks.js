@@ -172,7 +172,7 @@
         document.getElementById('update-transaction').textContent = isInfoRecordFlag ? 'ME15' : isInfoRecord ? 'ME12' : 'MM02';
         document.getElementById('update-file-label').textContent = isInfoRecord || isInfoRecordFlag ? 'Info Record Excel' : isMinMaxStock ? 'Min-Max Stock Excel' : 'Characteristic Excel';
         document.getElementById('update-description').textContent = isInfoRecordFlag
-          ? 'ตั้ง Deletion Flag สองช่องตาม VBS · Material และ Info Rec. จำเป็น · Supplier / POrg / Plnt เว้นว่างได้'
+          ? 'ติ๊ก Deletion Flag ที่มีบนหน้าจอ (1 หรือ 2 ช่อง) · Material และ Info Rec. จำเป็น · Supplier / POrg / Plnt เว้นว่างได้'
           : isInfoRecord
           ? 'อัปเดต tolerance และ Tax Code จาก Excel · Plnt เว้นว่างได้ · Tax Code ว่างจะคงค่าเดิมใน SAP'
           : isMinMaxStock ? 'อัปเดต Min และ Max ของ Material โดยใช้ Plant ของแต่ละแถวจากไฟล์ Excel'
