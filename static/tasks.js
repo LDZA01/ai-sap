@@ -3,6 +3,7 @@
 (() => {
   const formats = {paper: 'Paper Y/N', vendor: 'Vendor', raw_paper_vendor: 'Raw Paper Vendor', raw_paper_country: 'Raw Paper Country', edgeband_vendor: 'Edgeband Vendor', country_region: 'Country/Region Key', melamine_color: 'Melamine Color', hpl_color_code: 'HPL Color code', info_record_tolerance: 'Info Record - Tolerance · ME12', info_record_flag: 'Info Record - Flag · ME15', min_max_stock: 'Min-Max Stock', bom: 'SAP BOM Upload'};
   const inputTemplates = JSON.parse(document.getElementById('input-template-specs').textContent);
+  const flagActionLabels = {on: 'ตั้ง Flag', off: 'ยกเลิก Flag', keep: 'ไม่เปลี่ยน'};
   const stateLabels = {queued: 'รอคิว', running: 'กำลังทำ', stopping: 'กำลังหยุด…', completed: 'เสร็จแล้ว', stopped: 'หยุดแล้ว', cancelled: 'ยกเลิกแล้ว', failed: 'เกิดข้อผิดพลาด', interrupted: 'งานถูกขัดจังหวะ'};
   const activeStates = new Set(['queued', 'running', 'stopping']);
   const tabHashes = {mm02: '#updates', bom: '#bom'};
@@ -152,6 +153,7 @@
     const addButton = form.querySelector('.add-button');
     const fields = [...form.querySelectorAll('input, select')];
     const rowLimit = form.elements.namedItem('row_limit');
+    const flagFields = [...form.querySelectorAll('[name="flag_complete"], [name="flag_purchasing_org"]')];
     let revision = 0;
     let validatedRevision = null;
     let validating = false;
@@ -162,6 +164,9 @@
         const format = form.elements.format_name.value;
         const isInfoRecord = format === 'info_record_tolerance';
         const isInfoRecordFlag = format === 'info_record_flag';
+        const flagSettings = document.getElementById('me15-flag-actions');
+        flagSettings.hidden = !isInfoRecordFlag;
+        flagSettings.disabled = !isInfoRecordFlag || submitting;
         const isMinMaxStock = format === 'min_max_stock';
         const spec = inputTemplates[format];
         document.getElementById('mm02-columns').textContent = 'คอลัมน์: ' + spec.headers.join(', ');
@@ -172,24 +177,29 @@
         document.getElementById('update-transaction').textContent = isInfoRecordFlag ? 'ME15' : isInfoRecord ? 'ME12' : 'MM02';
         document.getElementById('update-file-label').textContent = isInfoRecord || isInfoRecordFlag ? 'Info Record Excel' : isMinMaxStock ? 'Min-Max Stock Excel' : 'Characteristic Excel';
         document.getElementById('update-description').textContent = isInfoRecordFlag
-          ? 'ติ๊ก Deletion Flag ที่มีบนหน้าจอ (1 หรือ 2 ช่อง) · Material และ Info Rec. จำเป็น · Supplier / POrg / Plnt เว้นว่างได้'
+          ? 'ตั้งหรือยกเลิก Deletion Flag ตามตัวเลือกของ task · Info Rec. และ POrg จำเป็น · Material / Supplier / Plnt เว้นว่างได้'
           : isInfoRecord
           ? 'อัปเดต tolerance และ Tax Code จาก Excel · Plnt เว้นว่างได้ · Tax Code ว่างจะคงค่าเดิมใน SAP'
           : isMinMaxStock ? 'อัปเดต Min และ Max ของ Material โดยใช้ Plant ของแต่ละแถวจากไฟล์ Excel'
           : 'อัปเดตค่า classification จาก Excel เพิ่มงาน type เดิมเข้าคิวได้ระหว่างรัน';
       }
+      updateButtons();
     }
 
     function updateButtons() {
       const ready = validatedRevision === revision;
       const limitValid = !rowLimit || rowLimit.validity.valid;
+      const flagActive = kind === 'mm02' && form.elements.format_name.value === 'info_record_flag';
+      const flagsValid = !flagActive || flagFields.some(field => field.value !== 'keep');
+      if (flagFields.length) flagFields[0].setCustomValidity(flagsValid ? '' : 'กรุณาเลือกตั้งหรือยกเลิก Flag อย่างน้อยหนึ่งช่อง');
       form.setAttribute('aria-busy', String(validating || submitting));
       validateButton.disabled = validating || submitting;
       validateButton.textContent = validating ? 'กำลังตรวจ…' : 'ตรวจไฟล์';
-      addButton.disabled = !ready || !limitValid || validating || submitting;
+      addButton.disabled = !ready || !limitValid || !flagsValid || validating || submitting;
       addButton.textContent = submitting ? 'กำลังเพิ่ม…' : '＋ เพิ่มเข้าคิว';
       addButton.title = !ready ? 'ตรวจไฟล์ให้ผ่านก่อนเพิ่มเข้าคิว'
-        : !limitValid ? 'Row Limit ต้องเป็นจำนวนเต็มตั้งแต่ 1 ขึ้นไป หรือเว้นว่างเพื่อทำทั้งหมด' : '';
+        : !limitValid ? 'Row Limit ต้องเป็นจำนวนเต็มตั้งแต่ 1 ขึ้นไป หรือเว้นว่างเพื่อทำทั้งหมด'
+        : !flagsValid ? 'กรุณาเลือกตั้งหรือยกเลิก Flag อย่างน้อยหนึ่งช่อง' : '';
     }
 
     function invalidateValidation() {
@@ -201,7 +211,7 @@
 
     for (const eventName of ['input', 'change']) {
       form.addEventListener(eventName, event => {
-        if (event.target === rowLimit) {
+        if (event.target === rowLimit || flagFields.includes(event.target)) {
           updateButtons();
           return;
         }
@@ -279,6 +289,7 @@
       } finally {
         submitting = false;
         fields.forEach((field, index) => { field.disabled = disabledFields[index]; });
+        updateColumns();
         updateButtons();
       }
     });
@@ -322,7 +333,8 @@
       const fragment = document.createDocumentFragment();
       for (const row of data.rows) {
         const tr = document.createElement('tr');
-        for (const value of [row.row_number, row.material, row.status]) {
+        const identifier = record.task.format_name === 'info_record_flag' ? (row.info_record || '—') : row.material;
+        for (const value of [row.row_number, identifier, row.status]) {
           const td = document.createElement('td');
           td.textContent = value;
           tr.appendChild(td);
@@ -396,6 +408,15 @@
     element.classList.toggle('has-errors', task.state === 'completed' && task.error > 0);
     element.querySelector('.task-number').textContent = 'Task #' + task.seq;
     element.querySelector('.task-type').textContent = formats[task.format_name];
+    const identifierLabel = task.format_name === 'info_record_flag' ? 'Info Rec.' : 'Material';
+    element.querySelector('.row-identifier-heading').textContent = identifierLabel;
+    element.querySelector('.row-columns').textContent = 'Row · ' + identifierLabel + ' · Status';
+    const flagSummary = element.querySelector('.task-flag-actions');
+    flagSummary.hidden = task.format_name !== 'info_record_flag';
+    if (!flagSummary.hidden) {
+      flagSummary.textContent = 'Complete: ' + flagActionLabels[task.flag_complete || 'on']
+        + ' · Purch. org.: ' + flagActionLabels[task.flag_purchasing_org || 'on'];
+    }
     element.querySelector('.task-filename').textContent = task.filename;
     element.querySelector('.task-filename').id = 'task-name-' + task.id;
     element.setAttribute('aria-labelledby', 'task-name-' + task.id);

@@ -69,6 +69,25 @@
               <input type="number" name="row_limit" min="1" step="1" placeholder="เติมหลังตรวจไฟล์">
             </label>
           </div>
+          <fieldset id="me15-flag-actions" class="flag-actions" hidden disabled>
+            <legend>การทำงานของ Flag ใน task นี้</legend>
+            <div class="form-grid bom-grid">
+              <label>Complete info record
+                <select name="flag_complete">
+                  <option value="on" selected>ตั้ง Flag</option>
+                  <option value="off">ยกเลิก Flag</option>
+                  <option value="keep">ไม่เปลี่ยน</option>
+                </select>
+              </label>
+              <label>Purch. org. data
+                <select name="flag_purchasing_org">
+                  <option value="on" selected>ตั้ง Flag</option>
+                  <option value="off">ยกเลิก Flag</option>
+                  <option value="keep">ไม่เปลี่ยน</option>
+                </select>
+              </label>
+            </div>
+          </fieldset>
           <div class="template-guide">
             <a class="button secondary" href="/api/templates/logon_config" download>↓ ดาวน์โหลด Config Template</a>
             <a id="mm02-template-download" class="button secondary" href="/api/templates/paper" download>↓ ดาวน์โหลด Template · Paper Y/N</a>
@@ -195,7 +214,7 @@
   <template id="task-template">
     <article class="task-card">
       <header class="task-header">
-        <div class="task-heading"><div class="task-identity"><span class="task-number"></span><span class="task-type"></span></div><h5 class="task-filename"></h5><p class="task-meta"></p></div>
+        <div class="task-heading"><div class="task-identity"><span class="task-number"></span><span class="task-type"></span></div><h5 class="task-filename"></h5><p class="task-meta"></p><p class="task-flag-actions" hidden></p></div>
         <span class="task-state"></span>
       </header>
       <div class="task-body">
@@ -208,8 +227,8 @@
         </div>
         <p class="task-message"></p>
         <details class="task-details">
-          <summary>รายละเอียดรายการ <span>Row · Material · Status</span></summary>
-          <div class="table-wrap"><table><thead><tr><th>Row</th><th>Material</th><th>Status</th></tr></thead><tbody></tbody></table></div>
+          <summary>รายละเอียดรายการ <span class="row-columns">Row · Material · Status</span></summary>
+          <div class="table-wrap"><table><thead><tr><th>Row</th><th class="row-identifier-heading">Material</th><th>Status</th></tr></thead><tbody></tbody></table></div>
           <p class="details-note" aria-live="polite">เก็บผลทุกรายการจนกดลบงาน</p>
           <nav class="row-navigation" aria-label="หน้ารายละเอียดรายการ">
             <button type="button" class="button secondary rows-older" disabled>← รายการก่อนหน้า</button>

@@ -12,6 +12,7 @@ from app.characteristic_process import run_characteristic_process
 from app.info_record_process import run_info_record_process
 from app.info_record_reader import INFO_RECORD_FORMAT
 from app.info_record_flag_reader import INFO_RECORD_FLAG_FORMAT
+from app.info_record_flag_actions import FlagActions
 from app.min_max_stock_process import run_min_max_stock_process
 from app.min_max_stock_reader import MIN_MAX_STOCK_FORMAT
 from app.models import RunResult
@@ -110,8 +111,13 @@ class TaskQueue:
             raise ValueError("Invalid task directory")
         return path
 
-    def enqueue(self, task_id, kind, format_name, filename, row_limit, total):
-        task = self.store.create(task_id, kind, format_name, filename, row_limit, total)
+    def enqueue(self, task_id, kind, format_name, filename, row_limit, total, flag_actions=None):
+        if format_name == INFO_RECORD_FLAG_FORMAT:
+            actions = flag_actions or FlagActions()
+            task = self.store.create(task_id, kind, format_name, filename, row_limit, total,
+                                     flag_complete=actions.complete, flag_purchasing_org=actions.purchasing_org)
+        else:
+            task = self.store.create(task_id, kind, format_name, filename, row_limit, total)
         self.changed()
         self._wake.set()
         return task
@@ -177,6 +183,8 @@ class TaskQueue:
                         stop_event=stop, row_limit=task["row_limit"],
                         progress_callback=progress, artifact_dir=directory,
                         format_name=task["format_name"],
+                        flag_actions=FlagActions(task.get("flag_complete", "on"), task.get("flag_purchasing_org", "on"))
+                        if task["format_name"] == INFO_RECORD_FLAG_FORMAT else None,
                     )
                 return run_characteristic_process(
                     directory / "config.xlsx", directory / "source.xlsx", directory,
