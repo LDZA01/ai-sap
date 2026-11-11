@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import shutil
 import tempfile
 from contextlib import asynccontextmanager
@@ -20,6 +21,7 @@ from app.characteristic_reader import load_characteristics
 from app.config_reader import read_config
 from app.info_record_reader import INFO_RECORD_FORMAT, load_info_records
 from app.info_record_flag_reader import INFO_RECORD_FLAG_FORMAT, load_info_record_flags
+from app.info_record_flag_actions import FlagActions
 from app.input_templates import TEMPLATES, build_logon_template, build_template, template_specs
 from app.min_max_stock_reader import MIN_MAX_STOCK_FORMAT, load_min_max_stock
 from app.task_queue import TaskQueue
@@ -118,7 +120,8 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
 
-    def prepare_task(kind, config_file, source_file, format_name, row_limit):
+    def prepare_task(kind, config_file, source_file, format_name, row_limit, flag_complete="on", flag_purchasing_org="on"):
+        actions = FlagActions(flag_complete, flag_purchasing_org) if format_name == INFO_RECORD_FLAG_FORMAT else None
         task_id = uuid4().hex
         directory = service.task_dir(task_id)
         directory.mkdir(parents=True)
@@ -126,17 +129,18 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
             _write_upload(config_file, directory / "config.xlsx")
             _write_upload(source_file, directory / "source.xlsx")
             total = _validate_inputs(kind, directory / "config.xlsx", directory / "source.xlsx", format_name, row_limit)
-            return service.enqueue(task_id, kind, format_name,
-                                   Path(source_file.filename or "data.xlsx").name[:256], row_limit, total)
+            arguments = (task_id, kind, format_name, Path(source_file.filename or "data.xlsx").name[:256], row_limit, total)
+            return service.enqueue(*arguments, flag_actions=actions) if actions is not None else service.enqueue(*arguments)
         except Exception:
             # This directory was just created for an upload that was never queued.
             if service.store.get(task_id) is None and directory.exists():
                 shutil.rmtree(directory)
             raise
 
-    async def enqueue(kind, config_file, source_file, format_name, row_limit):
+    async def enqueue(kind, config_file, source_file, format_name, row_limit, flag_complete="on", flag_purchasing_org="on"):
         try:
-            task = await asyncio.to_thread(prepare_task, kind, config_file, source_file, format_name, row_limit)
+            task = await asyncio.to_thread(prepare_task, kind, config_file, source_file, format_name, row_limit,
+                                          flag_complete, flag_purchasing_org)
             return {"task": _public_task(task), "job_id": task["id"]}
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
@@ -147,18 +151,23 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
     async def add_mm02(
         config_file: UploadFile = File(...), characteristic_file: UploadFile = File(...),
         format_name: str = Form("paper"), row_limit: int | None = Form(None),
+        flag_complete: str = Form("on"), flag_purchasing_org: str = Form("on"),
     ):
-        return await enqueue("mm02", config_file, characteristic_file, format_name, row_limit)
+        return await enqueue("mm02", config_file, characteristic_file, format_name, row_limit,
+                             flag_complete, flag_purchasing_org)
 
     @application.post("/api/tasks/bom", status_code=201)
     @application.post("/run", status_code=201)
     async def add_bom(config_file: UploadFile = File(...), bom_file: UploadFile = File(...)):
         return await enqueue("bom", config_file, bom_file, "bom", None)
 
-    async def validate_upload(kind, config_file, source_file, format_name, row_limit):
+    async def validate_upload(kind, config_file, source_file, format_name, row_limit,
+                              flag_complete="on", flag_purchasing_org="on"):
         preview_root = service.root / "previews"
         preview_root.mkdir(parents=True, exist_ok=True)
         def validate():
+            if format_name == INFO_RECORD_FLAG_FORMAT:
+                FlagActions(flag_complete, flag_purchasing_org)
             with tempfile.TemporaryDirectory(dir=preview_root) as temporary:
                 directory = Path(temporary)
                 _write_upload(config_file, directory / "config.xlsx")
@@ -174,8 +183,10 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
     async def validate_mm02(
         config_file: UploadFile = File(...), characteristic_file: UploadFile = File(...),
         format_name: str = Form("paper"), row_limit: int | None = Form(None),
+        flag_complete: str = Form("on"), flag_purchasing_org: str = Form("on"),
     ):
-        return await validate_upload("mm02", config_file, characteristic_file, format_name, row_limit)
+        return await validate_upload("mm02", config_file, characteristic_file, format_name, row_limit,
+                                     flag_complete, flag_purchasing_org)
 
     @application.post("/validate")
     async def validate_bom(config_file: UploadFile = File(...), bom_file: UploadFile = File(...)):
@@ -219,10 +230,25 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
     async def rows(task_id: str, before: int | None = Query(None, ge=1),
                    after: int | None = Query(None, ge=1),
                    limit: int = Query(DETAIL_PAGE_SIZE, ge=1, le=DETAIL_PAGE_SIZE)):
-        require_task(task_id)
+        task = require_task(task_id)
         if before is not None and after is not None:
             raise HTTPException(422, "กรุณาระบุ before หรือ after อย่างใดอย่างหนึ่ง")
-        return await asyncio.to_thread(service.store.row_page, task_id, before, after, limit)
+        def load_page():
+            page = service.store.row_page(task_id, before, after, limit)
+            if task["format_name"] == INFO_RECORD_FLAG_FORMAT and any(
+                not row["info_record"] for row in page["rows"]
+            ):
+                # Older history stored only Material; recover identifiers from its own input.
+                try:
+                    items = load_info_record_flags(service.task_dir(task_id) / "source.xlsx", limit=task["row_limit"])
+                except Exception:
+                    logging.getLogger(__name__).warning("Could not recover Info Rec. for task %s", task_id, exc_info=True)
+                else:
+                    service.store.backfill_info_records(task_id, items)
+                    page = service.store.row_page(task_id, before, after, limit)
+            return page
+
+        return await asyncio.to_thread(load_page)
 
     @application.post("/api/tasks/{task_id}/stop")
     async def stop(task_id: str):

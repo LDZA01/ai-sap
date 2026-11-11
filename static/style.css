@@ -394,6 +394,26 @@ input[type=file]::file-selector-button {
   grid-template-columns:1fr 1fr
 }
 
+.flag-actions {
+  margin:18px 0 0;
+  padding:12px 16px 16px;
+  border:1px solid var(--line);
+  border-radius:9px
+}
+
+.flag-actions legend,.task-flag-actions {
+  font-size:12px;
+  color:var(--primary)
+}
+
+.flag-actions legend {
+  padding:0 6px
+}
+
+.task-flag-actions {
+  margin-top:6px
+}
+
 .template-guide {
   display:flex;
   flex-wrap:wrap;

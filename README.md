@@ -176,36 +176,71 @@ confirming an unknown popup. Excel and logs are saved in the task's existing dir
 
 Select **Info Record - Flag** in the Characteristic Update dropdown. It shares the
 existing logon config, mandatory file validation, editable Row Limit, FIFO queue,
-task cards, stop/cancel, row results and downloads. No SQLite migration or dependency
-is required. Download its data template from `/api/templates/info_record_flag`.
+task cards, stop/cancel, row results and downloads. Download its data template from
+`/api/templates/info_record_flag`. Existing input workbooks remain supported.
 
-- `Info Rec.` and `Material` headers and values are required on every data row.
-- `Supplier`, `POrg` and `Plnt` may be empty or their columns omitted. Each available
+The ME15-only controls choose **Set flag** (`on`), **Clear flag** (`off`), or **Leave
+unchanged** (`keep`) independently for Complete info record and Purch. org. data.
+Both default to `on`, preserving the previous behaviour. At least one action must be
+`on` or `off`; `keep`/`keep` is rejected by the UI and API. Options can be changed after
+file validation without rereading the workbooks, and reset to `on`/`on` after enqueue.
+Other dropdowns do not display or apply these options.
+
+Each queued task stores its own options, which are displayed on its card and restored
+after a restart. On startup, SQLite automatically adds `flag_complete` and
+`flag_purchasing_org` to the tasks table with default `on`; existing tasks, history and
+artifacts are retained. Schema version 3 also adds a short `info_record` field per
+result row. ME15 details display Info Rec. instead of Material; other formats retain
+their Material column. Older ME15 identifiers are recovered from the task's stored
+source workbook when its details are opened, without rerunning SAP. If the input is
+missing or unreadable, an em dash is displayed instead. No additional dependencies
+are required.
+
+- `Info Rec.` and `POrg` headers and values are required on every data row.
+- `Material`, `Supplier` and `Plnt` may be empty or their columns omitted. Each available
   SAP lookup input is explicitly cleared when its Excel value is blank, so a previous
   row or SAP default is not reused. A supplied value requires its corresponding SAP input.
-- `Status` is optional and is appended to the result if absent. Success rows are skipped.
+- Before each lookup, ME15 clears the old Info Record first and then all available
+  search inputs, fills this row's values, and reads them back before Enter. A mismatch
+  becomes a row error before lookup; the actual search values are recorded in the log.
+- `Status` is optional and is appended to the result if absent. A Success row is skipped
+  only when its recorded requested actions match this task and recorded actual states
+  are consistent. Changing either action reruns the row, and Error rows are retried.
+  Legacy Success rows without action metadata are skipped only for default `on`/`on`.
   Identifier conversion preserves text/leading zeros and avoids `.0` for integer codes.
   Repeated Info Records or Materials are processed as separate rows; no grouping occurs.
 
 The dedicated ME15 runner follows `me15.vbs`: reset to ME15; fill Supplier, Material,
-POrg, optional Plant, and Info Record; focus Info Record and Enter; set the available deletion
+POrg, optional Plant, and Info Record; focus Info Record and Enter; apply the selected actions to available deletion
 flags `EINA-LOEKZ` (**Complete info record**) and `EINE-LOEKZ` (**Purch. org. data**).
 Find them by technical name and `GuiCheckBox` type inside `wnd[0]/usr`, so layouts with
-one or both flags are supported without relying on their positions. Every available flag
-must be selected before pressing toolbar Save (`wnd[0]/tbar[0]/btn[11]`). A missing optional
-flag is skipped; no flags, duplicate matches or an unchecked non-editable flag cause a
-row error before Save. Focus the last editable flag when available. This format sets
-flags to true; it does not toggle or clear them. Log the number and names of selected flags.
-There are no per-row flag-value columns. The template instructions explain this action.
+one or both flags are supported without relying on their positions. Read back each available
+flag before pressing toolbar Save (`wnd[0]/tbar[0]/btn[11]`): `on` must be selected, `off`
+must be cleared, and `keep` is never assigned. Missing flags are recorded as `not available`.
+No flags, duplicate matches or a requested change to a non-editable flag cause a row error
+before Save. Focus the last editable flag with a requested action when available.
+If only KEEP flags are available, mark the row Skipped without saving. Actions are per task,
+not per input row. Lookup, warning handling and the Save command otherwise retain their sequence.
+
+Four result columns are appended/reused in ME15 output only: `Requested Complete Flag`,
+`Requested Purch Org Flag`, `Actual Complete Flag`, and `Actual Purch Org Flag`.
+Requested values are `on`/`off`/`keep`; actual values are `on`/`off`/`not available`.
+Successful rows record read-back states only after SAP confirms Save with status `S`.
+Skipped rows can record the untouched states without saving; use Status to distinguish these.
+Keep Status and the four result columns when reuploading; do not edit their values manually.
+If lookup inputs are changed manually, clear that row's Status to force processing.
 
 ME15 lookup also acknowledges the same two known warnings as ME12: **Material ...
 flagged for deletion** and **Supplier ... blocked**. A type `W` message must match the
-current row's Material/Supplier, using the existing ME12 matcher. Each warning permits
+current row's Material/Supplier, using the existing ME12 matcher. If an optional code
+is blank in Excel, ME15 reads the code resolved by SAP only after checking that the
+screen's Info Record and POrg match this row. Resolved codes are used only to recognise
+the warning, without changing the input or the next row. Each warning permits
 one extra Enter, with at most two extra Enter keys if both occur. A stale acknowledged
-warning is accepted only when at least one actual ME15 flag control exists and all
-available flags are editable or already selected. Unknown warnings, error/abort statuses, unexpected dialogs and warnings
+warning is accepted only when at least one actual ME15 flag control exists. Requested
+state/editability checks then run before Save. Unknown warnings, error/abort statuses, unexpected dialogs and warnings
 that remain unresolved use the existing row-error/reset flow. Normal lookup has no extra
-Enter or delay. The flag selection and Save sequence, and ME12/MM02 runners, are unchanged.
+Enter or delay. The Save command and ME12/MM02 runners are unchanged.
 
 The existing Info Record process loop is reused with an explicit format selection;
 existing callers default to ME12 tolerance with the same reader, runner, status writer

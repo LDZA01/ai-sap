@@ -9,7 +9,8 @@ from app.characteristic_process import ProgressCallback, _is_fatal_sap_error, _n
 from app.info_record_reader import INFO_RECORD_FORMAT, InfoRecordStatusWriter, load_info_records
 from app.info_record_flag_reader import INFO_RECORD_FLAG_FORMAT, InfoRecordFlagStatusWriter, load_info_record_flags
 from app.me12_info_record_runner import InfoRecordSaveUnconfirmedError, Me12InfoRecordRunner
-from app.me15_info_record_runner import Me15InfoRecordRunner
+from app.me15_info_record_runner import InfoRecordFlagSkipped, Me15InfoRecordRunner
+from app.info_record_flag_actions import FlagActions
 from app.models import RunResult
 from app.runner import close_logger, setup_logger
 from app.sap_gui import SapGuiClient
@@ -24,10 +25,12 @@ def run_info_record_process(
     progress_callback: ProgressCallback = None,
     artifact_dir: Path | None = None,
     format_name: str = INFO_RECORD_FORMAT,
+    flag_actions: FlagActions | None = None,
 ) -> RunResult:
     if format_name not in {INFO_RECORD_FORMAT, INFO_RECORD_FLAG_FORMAT}:
         raise ValueError(f"Unsupported Info Record format: {format_name}")
     is_flag = format_name == INFO_RECORD_FLAG_FORMAT
+    actions = flag_actions or FlagActions()
     transaction = "ME15" if is_flag else "ME12"
     title = "Info Record - Flag" if is_flag else "Info Record - Tolerance"
     load_items = load_info_record_flags if is_flag else load_info_records
@@ -59,23 +62,27 @@ def run_info_record_process(
             _notify(progress_callback, {"type": "status", "message": f"กำลัง Login SAP สำหรับ {transaction}..."})
             sap = SapGuiClient(config.sap, logger)
             sap.connect()
-            runner = runner_type(sap, logger)
+            runner = runner_type(sap, logger, actions=actions) if is_flag else runner_type(sap, logger)
             _notify(progress_callback, {"type": "status", "message": "Login สำเร็จ · กำลังอัปเดต Info Record"})
             for item in items:
                 if stop_event is not None and stop_event.is_set():
                     stopped = True
                     break
-                if config.runtime.skip_success_rows and item.error.strip().upper() == "SUCCESS":
+                already_done = item.confirmed_for(actions) if is_flag else item.error.strip().upper() == "SUCCESS"
+                if config.runtime.skip_success_rows and already_done:
                     skipped_count += 1
                     logger.info("Row %s skipped: already marked Success", item.row_number)
                     _notify(progress_callback, {
                         "type": "progress", "row": item.row_number, "material": item.material,
+                        "info_record": item.info_record,
                         "status": "Skipped - Already Success", "success": success_count,
                         "error": error_count, "skipped": skipped_count,
                     })
                     continue
                 try:
                     item.error = "Processing"
+                    if is_flag:
+                        item.flag_results = (*actions.as_tuple(), "", "")
                     _notify(progress_callback, {
                         "type": "status",
                         "message": f"{transaction} แถว {item.row_number} · Info Rec. {item.info_record} · Material {item.material}"
@@ -85,6 +92,10 @@ def run_info_record_process(
                     item.error = "Success"
                     success_count += 1
                     logger.info("Row %s completed: %s", item.row_number, message.message)
+                except InfoRecordFlagSkipped as exc:
+                    item.error = f"Skipped - {exc}"
+                    skipped_count += 1
+                    logger.info("ME15 row %s skipped: %s", item.row_number, exc)
                 except Exception as exc:
                     item.error = f"Error - {exc}"
                     error_count += 1
@@ -110,6 +121,7 @@ def run_info_record_process(
                     writer.save()
                     _notify(progress_callback, {
                         "type": "progress", "row": item.row_number, "material": item.material,
+                        "info_record": item.info_record,
                         "status": item.error, "success": success_count,
                         "error": error_count, "skipped": skipped_count,
                     })

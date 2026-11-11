@@ -73,8 +73,19 @@ class TaskStore:
                     reason TEXT NOT NULL DEFAULT ''
                 );
                 INSERT OR IGNORE INTO queue_settings(id) VALUES(1);
-                PRAGMA user_version=1;
             """)
+            # Add two small task-level values without rebuilding tables or row history.
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(tasks)")}
+            for name in ("flag_complete", "flag_purchasing_org"):
+                if name not in columns:
+                    connection.execute(
+                        f"ALTER TABLE tasks ADD COLUMN {name} TEXT NOT NULL DEFAULT 'on' "
+                        f"CHECK({name} IN ('on','off','keep'))"
+                    )
+            row_columns = {row[1] for row in connection.execute("PRAGMA table_info(task_rows)")}
+            if "info_record" not in row_columns:
+                connection.execute("ALTER TABLE task_rows ADD COLUMN info_record TEXT NOT NULL DEFAULT ''")
+            connection.execute("PRAGMA user_version=3")
 
     def recover(self):
         with self.connection() as connection:
@@ -92,11 +103,13 @@ class TaskStore:
         with self.connection() as connection:
             connection.execute("UPDATE tasks SET output_name=?,log_name=? WHERE id=?", (output_name, log_name, task_id))
 
-    def create(self, task_id, kind, format_name, filename, row_limit, total):
+    def create(self, task_id, kind, format_name, filename, row_limit, total,
+               flag_complete="on", flag_purchasing_org="on"):
         with self.connection() as connection:
             connection.execute(
-                "INSERT INTO tasks(id,kind,format_name,filename,row_limit,total,created_at) VALUES(?,?,?,?,?,?,?)",
-                (task_id, kind, format_name, filename, row_limit, total, time.time()),
+                "INSERT INTO tasks(id,kind,format_name,filename,row_limit,total,created_at,flag_complete,flag_purchasing_org) "
+                "VALUES(?,?,?,?,?,?,?,?,?)",
+                (task_id, kind, format_name, filename, row_limit, total, time.time(), flag_complete, flag_purchasing_org),
             )
         return self.get(task_id)
 
@@ -136,8 +149,11 @@ class TaskStore:
                      f"กำลังทำรายการ {data['row']}", task_id),
                 )
                 connection.execute(
-                    "INSERT INTO task_rows VALUES(?,?,?,?) ON CONFLICT(task_seq,row_number) DO UPDATE SET material=excluded.material,status=excluded.status",
-                    (task["seq"], int(data["row"]), str(data["material"])[:256], str(data["status"])[:2048]),
+                    "INSERT INTO task_rows(task_seq,row_number,material,status,info_record) VALUES(?,?,?,?,?) "
+                    "ON CONFLICT(task_seq,row_number) DO UPDATE SET material=excluded.material,"
+                    "status=excluded.status,info_record=excluded.info_record",
+                    (task["seq"], int(data["row"]), str(data["material"])[:256], str(data["status"])[:2048],
+                     str(data.get("info_record", ""))[:256]),
                 )
 
     def finish(self, task_id, state, message, output_name=None, log_name=None, result=None):
@@ -195,7 +211,7 @@ class TaskStore:
     def rows(self, task_id):
         with self.connection() as connection:
             return [dict(row) for row in connection.execute(
-                "SELECT row_number,material,status FROM task_rows WHERE task_seq=(SELECT seq FROM tasks WHERE id=?) ORDER BY row_number",
+                "SELECT row_number,material,status,info_record FROM task_rows WHERE task_seq=(SELECT seq FROM tasks WHERE id=?) ORDER BY row_number",
                 (task_id,),
             )]
 
@@ -218,7 +234,7 @@ class TaskStore:
                 parameters.append(after)
             parameters.append(limit)
             rows = [dict(row) for row in connection.execute(
-                "SELECT row_number,material,status FROM task_rows WHERE task_seq=?"
+                "SELECT row_number,material,status,info_record FROM task_rows WHERE task_seq=?"
                 + clause + " ORDER BY row_number " + order + " LIMIT ?", parameters,
             )]
             if order == "DESC":
@@ -233,6 +249,15 @@ class TaskStore:
                                       (task["seq"], last)).fetchone():
                     next_cursor = last
             return {"rows": rows, "previous_cursor": previous_cursor, "next_cursor": next_cursor, "limit": limit}
+
+    def backfill_info_records(self, task_id, items):
+        """Fill identifiers missing from older history without changing row outcomes."""
+        with self.connection() as connection:
+            connection.executemany(
+                "UPDATE task_rows SET info_record=? WHERE task_seq=(SELECT seq FROM tasks WHERE id=?) "
+                "AND row_number=? AND info_record=''",
+                ((item.info_record[:256], task_id, item.row_number) for item in items),
+            )
 
     def delete(self, task_id):
         with self.connection() as connection:

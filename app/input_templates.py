@@ -12,7 +12,8 @@ from openpyxl.utils import get_column_letter
 from app.bom_reader import OUTPUT_COLUMNS, REQUIRED_COLUMNS
 from app.characteristic_reader import VALUE_HEADERS
 from app.info_record_reader import INFO_RECORD_FORMAT, REQUIRED_HEADERS as INFO_HEADERS
-from app.info_record_flag_reader import INFO_RECORD_FLAG_FORMAT, REQUIRED_HEADERS as FLAG_HEADERS, OPTIONAL_HEADERS as FLAG_OPTIONAL_HEADERS
+from app.info_record_flag_reader import INFO_RECORD_FLAG_FORMAT
+from app.info_record_flag_actions import FLAG_RESULT_HEADERS
 from app.min_max_stock_reader import MIN_MAX_STOCK_FORMAT, REQUIRED_HEADERS as STOCK_HEADERS
 
 
@@ -75,14 +76,21 @@ TEMPLATES = {
     ),
     INFO_RECORD_FLAG_FORMAT: InputTemplate(
         "Info Record - Flag", "Template_Info_Record_Flag.xlsx",
-        "ติ๊ก Deletion Flag ที่มีบนหน้าจอ (1 หรือ 2 ช่อง) · Info Rec. / Material จำเป็น · Supplier / POrg / Plnt เว้นว่างได้",
-        dict(zip((*FLAG_HEADERS, *FLAG_OPTIONAL_HEADERS), (
-            Column("5300147885", "รหัส Info Record ที่มีอยู่จริงใน SAP; ต้องกรอกทุกแถว"),
-            MATERIAL,
-            Column("102779", "รหัส Supplier; ไม่บังคับ ค่าว่างจะล้างช่องค้นหาใน SAP", required=False),
-            Column("SHO1", "รหัส Purchasing Organization; ไม่บังคับ ค่าว่างจะล้างช่องค้นหาใน SAP", required=False),
-            Column("PPM1", "รหัส Plant; ไม่บังคับ ค่าว่างจะล้างช่องค้นหาใน SAP", required=False),
-        ))) | {"Status": STATUS},
+        "เลือกตั้ง / ยกเลิก / ไม่เปลี่ยน Flag บนหน้าเว็บต่อ task · ทำเฉพาะช่องที่มี · เปลี่ยนตัวเลือกแล้วแถว Success เดิมจะทำใหม่",
+        {
+            "Info Rec.": Column("5300147885", "รหัส Info Record ที่มีอยู่จริงใน SAP; ต้องกรอกทุกแถว"),
+            "Material": Column("MAT000001", "รหัส Material; ไม่บังคับ ค่าว่างจะล้างช่องค้นหาใน SAP", required=False),
+            "Supplier": Column("102779", "รหัส Supplier; ไม่บังคับ ค่าว่างจะล้างช่องค้นหาใน SAP", required=False),
+            "POrg": Column("SHO1", "รหัส Purchasing Organization; ต้องกรอกทุกแถว"),
+            "Plnt": Column("PPM1", "รหัส Plant; ไม่บังคับ ค่าว่างจะล้างช่องค้นหาใน SAP", required=False),
+        } | {
+            "Status": Column("", "เว้นว่างสำหรับงานใหม่; Success ข้ามเมื่อค่าที่เคยสั่งตรงกับ task นี้", "output", False),
+        } | dict(zip(FLAG_RESULT_HEADERS, (
+            Column("", "ผลลัพธ์ — ค่าที่สั่งสำหรับ Complete: on / off / keep; ห้ามกรอกหรือแก้เอง", "output", False),
+            Column("", "ผลลัพธ์ — ค่าที่สั่งสำหรับ Purch. org.: on / off / keep; ห้ามกรอกหรือแก้เอง", "output", False),
+            Column("", "ผลลัพธ์ — Complete ที่อ่านได้: on / off / not available; ดู Status ประกอบเพื่อยืนยัน Save", "output", False),
+            Column("", "ผลลัพธ์ — Purch. org. ที่อ่านได้: on / off / not available; ดู Status ประกอบเพื่อยืนยัน Save", "output", False),
+        ))),
     ),
     MIN_MAX_STOCK_FORMAT: InputTemplate(
         "Min-Max Stock", "Template_Min_Max_Stock.xlsx",
