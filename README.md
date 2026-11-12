@@ -244,9 +244,17 @@ Enter or delay. The Save command and ME12/MM02 runners are unchanged.
 
 The existing Info Record process loop is reused with an explicit format selection;
 existing callers default to ME12 tolerance with the same reader, runner, status writer
-and save flow. Ordinary ME15 row errors continue after a verified reset. An unconfirmed
-save, failed reset or fatal SAP error halts the task and pauses the queue for review.
-Success requires SAP status `S` with no pending popup. Results use `_me15_result.xlsx`.
+and save flow. Every ME15 row exception (including unknown warnings, unconfirmed saves
+and COM errors) records Error, then attempts a verified reset to the ME15 initial
+screen. A successful reset allows the next row to run without replaying or saving
+the failed row again. For example, `You have not entered a planned delivery time`
+after Save no longer halts the task if reset succeeds. Success still requires SAP
+status `S` with no pending popup; an unconfirmed save remains Error and its actual
+flag-result fields remain blank. Check SAP before rerunning such a row because its
+save outcome is unknown. A failed reset (including a disconnected SAP session)
+halts the task and pauses the queue. Login failures and failures persisting results
+also stop processing. ME12/MM02/BOM error policies are unchanged.
+Results use `_me15_result.xlsx`.
 
 ### Min-Max Stock (MM02)
 
