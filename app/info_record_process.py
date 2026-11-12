@@ -102,13 +102,21 @@ def run_info_record_process(
                     logger.exception("%s row %s failed", transaction, item.row_number)
                     if config.runtime.screenshot_on_error:
                         sap.screenshot(log_dir / f"{transaction.lower()}_error_row_{item.row_number}_{datetime.now().strftime('%H%M%S')}.bmp")
-                    if _is_fatal_sap_error(exc) or isinstance(exc, InfoRecordSaveUnconfirmedError):
+                    # ME15 errors belong to the current row, including uncertain saves.
+                    # Never replay the row: continue only after a verified reset. ME12
+                    # retains its existing immediate halt for fatal/unconfirmed saves.
+                    if not is_flag and (_is_fatal_sap_error(exc) or isinstance(exc, InfoRecordSaveUnconfirmedError)):
                         halted = True
                         halt_reason = f"{transaction} ต้องตรวจสอบก่อนทำต่อ: {exc}"
                     else:
                         try:
                             if is_flag:
                                 runner.reset_to_me15()
+                                logger.info("ME15 reset verified after row %s error; continuing with the next row without retrying this row",
+                                            item.row_number)
+                                if isinstance(exc, InfoRecordSaveUnconfirmedError):
+                                    logger.warning("ME15 row %s save outcome remains unconfirmed; recorded as Error, check SAP before rerunning this row",
+                                                   item.row_number)
                             else:
                                 runner.reset_to_me12()
                         except Exception as reset_exc:
