@@ -22,7 +22,7 @@
     <section class="queue-bar" aria-label="สถานะคิวรวม">
       <div class="queue-status">
         <span class="status-dot" id="queue-dot"></span>
-        <div><strong id="queue-title">กำลังโหลดคิว</strong><p id="queue-subtitle">MM02, ME12, ME15 และ BOM ใช้คิวเดียวกัน เรียงตามลำดับที่เพิ่ม</p></div>
+        <div><strong id="queue-title">กำลังโหลดคิว</strong><p id="queue-subtitle">MM02, ME12, ME15, VK11 และ BOM ใช้คิวเดียวกัน เรียงตามลำดับที่เพิ่ม</p></div>
       </div>
       <div class="queue-controls">
         <button id="queue-pause" class="button secondary" title="งานปัจจุบันทำต่อ แต่ยังไม่เริ่มงานถัดไป">พักคิว</button>
@@ -35,6 +35,7 @@
     <nav class="tabs" role="tablist" aria-label="ประเภทงาน">
       <button id="tab-mm02" class="tab active" role="tab" aria-selected="true" aria-controls="panel-mm02" data-tab="mm02">Characteristic Update <span>MM02 / ME12 / ME15</span></button>
       <button id="tab-bom" class="tab" role="tab" aria-selected="false" aria-controls="panel-bom" tabindex="-1" data-tab="bom">SAP BOM Upload <span>CS01</span></button>
+      <button id="tab-pricing" class="tab" role="tab" aria-selected="false" aria-controls="panel-pricing" tabindex="-1" data-tab="pricing">Sales Pricing <span>VK11</span></button>
     </nav>
 
     <section id="panel-mm02" class="tab-panel" role="tabpanel" aria-labelledby="tab-mm02">
@@ -113,7 +114,7 @@
           <p class="task-zone-empty" data-group-empty>ยังไม่มีงานกำลังทำในแท็บนี้</p>
         </section>
         <section class="task-zone zone-queued" data-group="queued" aria-labelledby="mm02-queued-title">
-          <header class="task-zone-heading"><div><h4 id="mm02-queued-title">อยู่ในคิว <span class="count-badge" data-group-count>0</span></h4><p>เรียงตามลำดับที่เพิ่ม · หมายเลขคิวรวมทั้ง MM02, ME12, ME15 และ BOM</p></div></header>
+          <header class="task-zone-heading"><div><h4 id="mm02-queued-title">อยู่ในคิว <span class="count-badge" data-group-count>0</span></h4><p>เรียงตามลำดับที่เพิ่ม · หมายเลขคิวรวมทั้ง MM02, ME12, ME15, VK11 และ BOM</p></div></header>
           <div class="task-list"></div>
           <p class="task-zone-empty" data-group-empty>ไม่มีงานรอในคิวของแท็บนี้</p>
         </section>
@@ -159,7 +160,7 @@
           <p class="form-notice notice" role="status" hidden></p>
         </form>
       </section>
-      <div class="task-list-heading"><h3>Tasks ของ SAP BOM Upload <span class="task-count-label">แสดง <span id="bom-count">0</span> งาน</span></h3><span>MM02, ME12, ME15 และ BOM รันทีละ task</span></div>
+      <div class="task-list-heading"><h3>Tasks ของ SAP BOM Upload <span class="task-count-label">แสดง <span id="bom-count">0</span> งาน</span></h3><span>MM02, ME12, ME15, VK11 และ BOM รันทีละ task</span></div>
       <div id="bom-cards" class="task-zones" hidden>
         <section class="task-zone zone-running" data-group="running" aria-labelledby="bom-running-title">
           <header class="task-zone-heading"><div><h4 id="bom-running-title">กำลังทำ <span class="count-badge" data-group-count>0</span></h4><p>ติดตาม progress และหยุดงานได้จากการ์ด</p></div></header>
@@ -167,7 +168,7 @@
           <p class="task-zone-empty" data-group-empty>ยังไม่มีงานกำลังทำในแท็บนี้</p>
         </section>
         <section class="task-zone zone-queued" data-group="queued" aria-labelledby="bom-queued-title">
-          <header class="task-zone-heading"><div><h4 id="bom-queued-title">อยู่ในคิว <span class="count-badge" data-group-count>0</span></h4><p>เรียงตามลำดับที่เพิ่ม · หมายเลขคิวรวมทั้ง MM02, ME12, ME15 และ BOM</p></div></header>
+          <header class="task-zone-heading"><div><h4 id="bom-queued-title">อยู่ในคิว <span class="count-badge" data-group-count>0</span></h4><p>เรียงตามลำดับที่เพิ่ม · หมายเลขคิวรวมทั้ง MM02, ME12, ME15, VK11 และ BOM</p></div></header>
           <div class="task-list"></div>
           <p class="task-zone-empty" data-group-empty>ไม่มีงานรอในคิวของแท็บนี้</p>
         </section>
@@ -179,6 +180,59 @@
         </section>
       </div>
       <div id="bom-empty" class="empty-state"><span class="empty-icon">＋</span><h3>ยังไม่มีงาน BOM</h3><p>เพิ่มงานไว้ได้แม้กำลังรัน MM02<br>ระบบจะทำตามลำดับคิวรวม</p></div>
+    </section>
+
+    <section id="panel-pricing" class="tab-panel" role="tabpanel" aria-labelledby="tab-pricing" hidden>
+      <div class="section-heading">
+        <div><h2>Sales Pricing</h2><p>สร้างราคา ZP02 สำหรับ Customer / Your Reference / Material · กรอกครบแล้ว Save ครั้งเดียว</p></div>
+        <span class="module-badge">VK11</span>
+      </div>
+      <section class="upload-panel">
+        <h3>เพิ่ม task ใหม่</h3>
+        <form id="form-pricing" data-kind="pricing">
+          <div class="form-grid">
+            <label>Pricing Format
+              <select name="format_name" required><option value="zp02">ZP02 – Export Price</option></select>
+            </label>
+            <label>SAP Logon Config Excel<input type="file" name="config_file" accept=".xlsx" required></label>
+            <label>ZP02 Excel<input type="file" name="pricing_file" accept=".xlsx,.xlsm" required></label>
+            <label><span>Row Limit <span class="field-note">ว่าง = ทั้งหมด</span></span>
+              <input type="number" name="row_limit" min="1" step="1" placeholder="เติมหลังตรวจไฟล์">
+            </label>
+          </div>
+          <div class="template-guide">
+            <a class="button secondary" href="/api/templates/logon_config" download>↓ ดาวน์โหลด Config Template</a>
+            <a class="button secondary" href="/api/templates/zp02" download>↓ ดาวน์โหลด Template · ZP02</a>
+          </div>
+          <div class="form-footer">
+            <div>
+              <p class="form-hint">ชีต ZP02_Upload · Customer ที่ B1 · Reference ที่ B2 · ข้อมูลเริ่มแถว 4</p>
+              <p class="form-hint">กรอกทุกรายการตาม Row Limit แล้ว Save รวม · หยุดก่อน Save จะยกเลิกชุดที่ยังไม่บันทึก · ไม่รัน Macro ในไฟล์</p>
+            </div>
+            <div class="form-actions">
+              <button type="button" class="button secondary validate-button">ตรวจไฟล์</button>
+              <button type="submit" class="button primary add-button" title="ตรวจไฟล์ให้ผ่านก่อนเพิ่มเข้าคิว" disabled>＋ เพิ่มเข้าคิว</button>
+            </div>
+          </div>
+          <p class="form-notice notice" role="status" hidden></p>
+        </form>
+      </section>
+      <div class="task-list-heading"><h3>งานในแท็บนี้ <span class="task-count-label">แสดง <span id="pricing-count">0</span> งาน</span></h3><span>ใช้คิว SAP เดียวกับทุกแท็บ</span></div>
+      <div id="pricing-cards" class="task-zones" hidden>
+        {% for group, title, description in [
+          ('running', 'กำลังทำ', 'ติดตาม progress และหยุดงานได้จากการ์ด'),
+          ('queued', 'อยู่ในคิว', 'เรียงตามลำดับที่เพิ่มในคิว SAP รวม'),
+          ('finished', 'จบงานแล้ว', 'รวมงานเสร็จ หยุด ยกเลิก และงานที่ต้องตรวจสอบ')
+        ] %}
+        <section class="task-zone zone-{{ group }}" data-group="{{ group }}" aria-labelledby="pricing-{{ group }}-title">
+          <header class="task-zone-heading"><div><h4 id="pricing-{{ group }}-title">{{ title }} <span class="count-badge" data-group-count>0</span></h4><p>{{ description }}</p></div></header>
+          <div class="task-list"></div>
+          <p class="task-zone-empty" data-group-empty>ยังไม่มีงานในส่วนนี้</p>
+          {% if group == 'finished' %}<button id="pricing-more" class="button secondary more-button" hidden>ดูงานที่จบแล้วเพิ่มเติม</button>{% endif %}
+        </section>
+        {% endfor %}
+      </div>
+      <div id="pricing-empty" class="empty-state"><span class="empty-icon">＋</span><h3>พร้อมรับงานราคา</h3><p>ตรวจไฟล์ ZP02 แล้วเพิ่มเข้าคิวได้เลย</p></div>
     </section>
 
     <footer class="app-footer">เก็บผลทุกรายการจนกดลบงาน · ดูรายละเอียดทั้งหมดได้ทีละหน้า หรือดาวน์โหลด Excel · ลบงานที่จบแล้วเพื่อคืนพื้นที่ได้</footer>

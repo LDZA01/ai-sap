@@ -256,6 +256,78 @@ halts the task and pauses the queue. Login failures and failures persisting resu
 also stop processing. ME12/MM02/BOM error policies are unchanged.
 Results use `_me15_result.xlsx`.
 
+### Sales Pricing — ZP02 Export Price (VK11)
+
+Open the **Sales Pricing** tab (`#pricing`) and select **ZP02 – Export Price**.
+This uses the existing shared SAP FIFO worker, logon config, validation-before-enqueue,
+editable row limit, stop/cancel, task cards, row pagination, downloads and deletion.
+Repeated ZP02 tasks are supported. Other SAP runners and their error policies are unchanged.
+
+Input accepts `.xlsx` or `.xlsm` only for this module. Macros are never executed.
+Use sheet `ZP02_Upload`, with Customer in B1, Reference in B2 (labels A1/A2),
+headers on row 3 and data from row 4. The reader uses the named sheet even if another
+sheet is active. Required input columns are `Material`, `Amount`, `Currency`, `Per`,
+`UoM`, `Valid From`, `Valid To`; their order is read by name. Codes retain leading zeros.
+Amount must be finite and >= 0 (zero price is allowed); Per must be a positive integer.
+Dates accept native Excel dates, DD.MM.YYYY or YYYY-MM-DD. End date cannot precede
+start date. Input fields must contain values, not formulas or Excel errors (use Paste
+Values); this avoids stale formula caches in uploaded/results workbooks.
+Duplicate/overlapping validity periods for the same Material in one file
+are rejected before enqueue. Other supplied SAP-layout columns are not written to SAP.
+Customer and Reference apply to the whole file; use another task for a different pair.
+
+Download `/api/templates/zp02` for a blank `.xlsx` with the same layout and a guide.
+The Config Template is shared with MM02/ME12/ME15. Upload results use separate
+`Upload Status`, `Upload Message`, `Upload Fingerprint` columns; the original `Status`
+column is not interpreted as a processing result. Output is `.xlsx` with VBA removed.
+Keep the result columns when reuploading. An unchanged Success row is skipped using
+a fingerprint of Customer, Reference and all seven SAP input values. A changed Success,
+an interrupted Processing row or a Review Required row is not automatically recreated:
+it stays Review Required and counts as an error. Review SAP before deliberately clearing
+Upload Status to retry. Ordinary Error rows can be retried; untouched pending rows remain blank.
+
+The runner follows VK11.vbs's field IDs, but selects the exact radio label
+`Customer/Your Reference/Material` rather than accepting a default. It resets VK11,
+sets ZP02 and selects that combination once per task. It fills Customer/Reference once
+and writes **all pending materials within Row Limit before pressing Save once**.
+Success/review rows from a prior result are handled before preparing the new batch.
+When the fast-entry viewport is full, Enter validates its entries (without saving),
+then the runner scrolls the table and reacquires it. It uses the actual scroll offset
+and visible row count, checks material read-back, and refuses to overwrite a nonempty
+target row or write to an unreachable row. It does not exit/reopen VK11 between entries.
+After the last entry is validated, the runner sends one Save. Success requires status S
+with no pending popup. During preparation the card message displays the entry count;
+row outcomes/progress become final only after the shared Save outcome. After Save, the exact
+dialog title `Errors as a Result of Overlapping Validity Periods` is automatically
+confirmed using `wnd[1]/tbar[0]/btn[5]` from the later `vk11_2.vbs` recording,
+as authorised by the user. Save itself uses `wnd[0].sendVKey(11)` from that recording.
+This permits replacing existing condition records/validity periods with the uploaded
+data. Each confirmation is logged with the task's condition keys. The confirmation
+limit scales to at most three per pending material, supporting repeated overlap
+dialogs in one multi-material Save. No second Save is sent. Other dialog titles and unknown
+warnings are not accepted automatically; unrecorded cases need a reviewed rule before
+they can be acknowledged. A pre-save error cancels the unsaved batch: all pending rows
+are marked Error with `Batch not saved` and the cause, and a verified reset discards
+the entries. It does not save a partial batch or retry individual rows automatically.
+Any error after Save was attempted marks every pending row Review Required and pauses
+the queue because the code cannot confirm which records persisted. It never claims
+individual success from a failed batch or replays the create. Fatal SAP loss, failed
+reset or result-persistence failure also stops processing.
+
+Stop is checked between entries and immediately before the final Save. A stop before
+Save resets/discards the prepared entries and marks the pending batch `Not Saved`
+(counted as skipped and eligible for another run). It does not save partial work on
+Stop. If Save has started, it finishes confirmation and records the outcome first.
+An interrupted Processing row still requires SAP review before retrying.
+
+SQLite schema version 4 adds the `pricing` task kind. On an existing database, startup
+creates `data/tasks.sqlite3.pre-pricing.bak` once, then transactionally rebuilds the
+tasks CHECK constraint while preserving task IDs, flags, history, indexes, row foreign
+keys and queue settings. It checks foreign keys before committing; migration failure
+rolls back. New databases allow pricing directly and do not need a migration backup.
+No new package or external service is required. Restart the single-worker application
+after updating; deployment must include all changed Python, template and JS files.
+
 ### Min-Max Stock (MM02)
 
 Select **Min-Max Stock** in the Characteristic Update dropdown. Use the same SAP Logon

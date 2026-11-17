@@ -16,6 +16,7 @@ from app.info_record_flag_actions import FlagActions
 from app.min_max_stock_process import run_min_max_stock_process
 from app.min_max_stock_reader import MIN_MAX_STOCK_FORMAT
 from app.models import RunResult
+from app.pricing_process import run_pricing_process
 from app.runner import run_process
 from app.task_store import ACTIVE_STATES, TaskStore
 
@@ -170,6 +171,12 @@ class TaskQueue:
             # A queued task cancelled during dispatch should never connect to SAP.
             if stop.is_set():
                 return RunResult(directory / "missing.xlsx", directory / "missing.log", 0, 0, 0, False, stopped=True)
+            if task["kind"] == "pricing":
+                return run_pricing_process(
+                    directory / "config.xlsx", directory / "source.xlsx", directory,
+                    stop_event=stop, row_limit=task["row_limit"],
+                    progress_callback=progress, artifact_dir=directory,
+                )
             if task["kind"] == "mm02":
                 if task["format_name"] == MIN_MAX_STOCK_FORMAT:
                     return run_min_max_stock_process(

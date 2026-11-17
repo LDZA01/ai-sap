@@ -6,10 +6,12 @@
   const flagActionLabels = {on: 'ตั้ง Flag', off: 'ยกเลิก Flag', keep: 'ไม่เปลี่ยน'};
   const stateLabels = {queued: 'รอคิว', running: 'กำลังทำ', stopping: 'กำลังหยุด…', completed: 'เสร็จแล้ว', stopped: 'หยุดแล้ว', cancelled: 'ยกเลิกแล้ว', failed: 'เกิดข้อผิดพลาด', interrupted: 'งานถูกขัดจังหวะ'};
   const activeStates = new Set(['queued', 'running', 'stopping']);
-  const tabHashes = {mm02: '#updates', bom: '#bom'};
-  const cards = {mm02: new Map(), bom: new Map()};
-  const historyCursor = {mm02: null, bom: null};
-  const historyLoaded = {mm02: false, bom: false};
+  formats.zp02 = 'ZP02 – Export Price · VK11';
+  const kinds = ['mm02', 'bom', 'pricing'];
+  const tabHashes = {mm02: '#updates', bom: '#bom', pricing: '#pricing'};
+  const cards = Object.fromEntries(kinds.map(kind => [kind, new Map()]));
+  const historyCursor = Object.fromEntries(kinds.map(kind => [kind, null]));
+  const historyLoaded = Object.fromEntries(kinds.map(kind => [kind, false]));
   const template = document.getElementById('task-template');
   const pageError = document.getElementById('page-error');
   const deleteDialog = document.getElementById('delete-dialog');
@@ -124,8 +126,7 @@
       button.tabIndex = selected ? 0 : -1;
       if (selected && focus) button.focus();
     });
-    document.getElementById('panel-mm02').hidden = kind !== 'mm02';
-    document.getElementById('panel-bom').hidden = kind !== 'bom';
+    kinds.forEach(name => { document.getElementById('panel-' + name).hidden = name !== kind; });
     const hash = tabHashes[kind];
     if (location.hash !== hash) history.replaceState(null, '', hash);
   }
@@ -135,14 +136,16 @@
     button.addEventListener('keydown', event => {
       if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
         event.preventDefault();
-        const kind = event.key === 'Home' ? 'mm02' : event.key === 'End' ? 'bom' : button.dataset.tab === 'mm02' ? 'bom' : 'mm02';
+        const index = kinds.indexOf(button.dataset.tab);
+        const kind = event.key === 'Home' ? kinds[0] : event.key === 'End' ? kinds[kinds.length - 1]
+          : kinds[(index + (event.key === 'ArrowRight' ? 1 : -1) + kinds.length) % kinds.length];
         selectTab(kind, true);
       }
     });
   });
   function selectTabFromHash() {
     // The first tab covers MM02, ME12 and ME15; legacy #mm02 links also open it.
-    selectTab(location.hash === tabHashes.bom ? 'bom' : 'mm02');
+    selectTab(kinds.find(kind => tabHashes[kind] === location.hash) || 'mm02');
   }
   window.addEventListener('hashchange', selectTabFromHash);
   selectTabFromHash();
@@ -242,7 +245,8 @@
         const data = new FormData(form);
         // Count the entire workbook even if a smaller limit was entered earlier.
         data.delete('row_limit');
-        const body = await api(kind === 'mm02' ? '/characteristic/validate' : '/validate', {method: 'POST', body: data});
+        const validateUrl = {mm02: '/characteristic/validate', bom: '/validate', pricing: '/pricing/validate'}[kind];
+        const body = await api(validateUrl, {method: 'POST', body: data});
         if (checkingRevision !== revision) {
           notice(form, 'ข้อมูลมีการเปลี่ยนแปลง กรุณาตรวจไฟล์อีกครั้ง', true);
           return;
@@ -250,7 +254,7 @@
         if (body.ok === true) {
           if (rowLimit) rowLimit.value = String(body.total);
           validatedRevision = checkingRevision;
-          notice(form, 'ตรวจไฟล์ผ่าน · ' + body.total + (kind === 'mm02'
+          notice(form, 'ตรวจไฟล์ผ่าน · ' + body.total + (kind !== 'bom'
             ? ' แถว · เติม Row Limit แล้ว แก้จำนวนและเพิ่มเข้าคิวได้เลย'
             : ' กลุ่ม BOM · เพิ่มเข้าคิวได้'));
         } else {
@@ -297,7 +301,7 @@
 
   function updateQueue(queue) {
     document.getElementById('queue-title').textContent = queue.paused ? 'พักคิวอยู่' : queue.running ? 'กำลังทำงาน · รออีก ' + queue.waiting + ' tasks' : queue.waiting ? 'กำลังเตรียมงานถัดไป · รอ ' + queue.waiting + ' tasks' : 'คิวพร้อมรับงาน';
-    document.getElementById('queue-subtitle').textContent = queue.paused ? (queue.running ? 'งานปัจจุบันทำต่อ งานถัดไปรอจนกดเริ่มคิว' : 'เพิ่ม task ได้ และกดเริ่มคิวเมื่อพร้อม') : 'MM02, ME12, ME15 และ BOM ใช้คิวเดียวกัน เรียงตามลำดับที่เพิ่ม';
+    document.getElementById('queue-subtitle').textContent = queue.paused ? (queue.running ? 'งานปัจจุบันทำต่อ งานถัดไปรอจนกดเริ่มคิว' : 'เพิ่ม task ได้ และกดเริ่มคิวเมื่อพร้อม') : 'MM02, ME12, ME15, VK11 และ BOM ใช้คิวเดียวกัน เรียงตามลำดับที่เพิ่ม';
     document.getElementById('queue-pause').hidden = queue.paused;
     document.getElementById('queue-resume').hidden = !queue.paused;
     document.getElementById('queue-dot').classList.toggle('paused', queue.paused);
@@ -423,7 +427,7 @@
     element.querySelector('.task-meta').textContent = 'เพิ่มเมื่อ ' + formatTime(task.created_at) + (task.row_limit ? ' · จำกัด ' + task.row_limit + ' แถว' : ' · ทั้งหมด') + (task.started_at ? ' · เริ่ม ' + formatTime(task.started_at) : '') + (task.finished_at ? ' · จบ ' + formatTime(task.finished_at) : '');
     element.querySelector('.task-state').textContent = stateLabels[task.state] + (task.state === 'queued' && task.queue_position ? ' · ลำดับ ' + task.queue_position : task.state === 'completed' && task.error ? ' · มีข้อผิดพลาด' : '');
     const percent = task.total > 0 ? Math.min(100, Math.round(task.processed / task.total * 100)) : 0;
-    element.querySelector('.progress-text').textContent = task.processed + ' / ' + task.total + (task.kind === 'mm02' ? ' แถว' : ' กลุ่ม BOM');
+    element.querySelector('.progress-text').textContent = task.processed + ' / ' + task.total + (task.kind === 'bom' ? ' กลุ่ม BOM' : ' แถว');
     element.querySelector('.progress-percent').textContent = percent + '%';
     element.querySelector('.progress-fill').style.width = percent + '%';
     element.querySelector('.progress-track').setAttribute('aria-valuenow', String(percent));
@@ -481,10 +485,10 @@
     if (refreshInFlight) { refreshAgain = true; return; }
     refreshInFlight = true;
     try {
-      const snapshots = await Promise.all(['mm02', 'bom'].map(kind => api('/api/tasks?kind=' + kind)));
+      const snapshots = await Promise.all(kinds.map(kind => api('/api/tasks?kind=' + kind)));
       const missingActive = [];
       snapshots.forEach((snapshot, index) => {
-        const kind = index === 0 ? 'mm02' : 'bom';
+        const kind = kinds[index];
         for (const id of snapshot.deleted_ids || []) {
           const deleted = cards[kind].get(id);
           if (deleted) { deleted.element.remove(); cards[kind].delete(id); }
@@ -506,7 +510,7 @@
           record.element.remove(); cards[record.task.kind].delete(record.task.id);
         }
       }));
-      updateList('mm02'); updateList('bom');
+      kinds.forEach(updateList);
       updateQueue(snapshots[0].queue);
       pageError.hidden = true;
     } catch (error) { showError(error); }
@@ -521,7 +525,7 @@
     refreshTimer = setTimeout(refresh, 150);
   }
 
-  for (const kind of ['mm02', 'bom']) {
+  for (const kind of kinds) {
     document.getElementById(kind + '-more').addEventListener('click', async event => {
       const button = event.currentTarget;
       button.disabled = true;

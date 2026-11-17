@@ -24,6 +24,7 @@ from app.info_record_flag_reader import INFO_RECORD_FLAG_FORMAT, load_info_recor
 from app.info_record_flag_actions import FlagActions
 from app.input_templates import TEMPLATES, build_logon_template, build_template, template_specs
 from app.min_max_stock_reader import MIN_MAX_STOCK_FORMAT, load_min_max_stock
+from app.pricing_reader import PRICING_FORMAT, load_pricing
 from app.task_queue import TaskQueue
 from app.task_store import DETAIL_PAGE_SIZE
 
@@ -41,9 +42,10 @@ def _load_update_rows(path, format_name, row_limit=None):
     return load_characteristics(path, limit=row_limit, format_name=format_name)
 
 
-def _write_upload(upload: UploadFile, destination: Path):
-    if Path(upload.filename or "").suffix.lower() != ".xlsx":
-        raise ValueError("กรุณาใช้ไฟล์ Excel .xlsx")
+def _write_upload(upload: UploadFile, destination: Path, *, allow_xlsm=False):
+    allowed = {".xlsx", ".xlsm"} if allow_xlsm else {".xlsx"}
+    if Path(upload.filename or "").suffix.lower() not in allowed:
+        raise ValueError("กรุณาใช้ไฟล์ Excel .xlsx หรือ .xlsm" if allow_xlsm else "กรุณาใช้ไฟล์ Excel .xlsx")
     with destination.open("wb") as output:
         shutil.copyfileobj(upload.file, output, length=1024 * 1024)
 
@@ -51,6 +53,14 @@ def _write_upload(upload: UploadFile, destination: Path):
 def _validate_inputs(kind, config_path, source_path, format_name="paper", row_limit=None):
     if row_limit is not None and row_limit < 1:
         raise ValueError("Row limit ต้องมากกว่า 0")
+    if kind == "pricing":
+        if format_name != PRICING_FORMAT:
+            raise ValueError("Sales Pricing format ไม่ถูกต้อง")
+        read_logon_config(config_path)
+        items = load_pricing(source_path, limit=row_limit)
+        if not items:
+            raise ValueError("ไม่พบข้อมูล ZP02 ในไฟล์")
+        return len(items)
     if kind == "mm02":
         if format_name not in FORMATS:
             raise ValueError("Update format ไม่ถูกต้อง")
@@ -127,7 +137,7 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
         directory.mkdir(parents=True)
         try:
             _write_upload(config_file, directory / "config.xlsx")
-            _write_upload(source_file, directory / "source.xlsx")
+            _write_upload(source_file, directory / "source.xlsx", allow_xlsm=kind == "pricing")
             total = _validate_inputs(kind, directory / "config.xlsx", directory / "source.xlsx", format_name, row_limit)
             arguments = (task_id, kind, format_name, Path(source_file.filename or "data.xlsx").name[:256], row_limit, total)
             return service.enqueue(*arguments, flag_actions=actions) if actions is not None else service.enqueue(*arguments)
@@ -161,6 +171,11 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
     async def add_bom(config_file: UploadFile = File(...), bom_file: UploadFile = File(...)):
         return await enqueue("bom", config_file, bom_file, "bom", None)
 
+    @application.post("/api/tasks/pricing", status_code=201)
+    async def add_pricing(config_file: UploadFile = File(...), pricing_file: UploadFile = File(...),
+                          format_name: str = Form(PRICING_FORMAT), row_limit: int | None = Form(None)):
+        return await enqueue("pricing", config_file, pricing_file, format_name, row_limit)
+
     async def validate_upload(kind, config_file, source_file, format_name, row_limit,
                               flag_complete="on", flag_purchasing_org="on"):
         preview_root = service.root / "previews"
@@ -171,7 +186,7 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
             with tempfile.TemporaryDirectory(dir=preview_root) as temporary:
                 directory = Path(temporary)
                 _write_upload(config_file, directory / "config.xlsx")
-                _write_upload(source_file, directory / "source.xlsx")
+                _write_upload(source_file, directory / "source.xlsx", allow_xlsm=kind == "pricing")
                 return _validate_inputs(kind, directory / "config.xlsx", directory / "source.xlsx", format_name, row_limit)
         try:
             total = await asyncio.to_thread(validate)
@@ -192,6 +207,11 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
     async def validate_bom(config_file: UploadFile = File(...), bom_file: UploadFile = File(...)):
         return await validate_upload("bom", config_file, bom_file, "bom", None)
 
+    @application.post("/pricing/validate")
+    async def validate_pricing(config_file: UploadFile = File(...), pricing_file: UploadFile = File(...),
+                               format_name: str = Form(PRICING_FORMAT), row_limit: int | None = Form(None)):
+        return await validate_upload("pricing", config_file, pricing_file, format_name, row_limit)
+
     @application.post("/characteristic/count")
     async def count_mm02(characteristic_file: UploadFile = File(...), format_name: str = Form("paper")):
         preview_root = service.root / "previews"
@@ -209,7 +229,7 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
             raise HTTPException(422, str(exc)) from exc
 
     @application.get("/api/tasks")
-    async def tasks(kind: Literal["mm02", "bom"] = "mm02", before: int | None = None,
+    async def tasks(kind: Literal["mm02", "bom", "pricing"] = "mm02", before: int | None = None,
                     limit: int = Query(20, ge=1, le=100)):
         snapshot = await asyncio.to_thread(service.store.snapshot, kind, before, limit)
         snapshot["tasks"] = [_public_task(task) for task in snapshot["tasks"]]
