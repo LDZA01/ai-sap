@@ -258,7 +258,17 @@ Results use `_me15_result.xlsx`.
 
 ### Sales Pricing — ZP02 Export Price (VK11)
 
-Open the **Sales Pricing** tab (`#pricing`) and select **ZP02 – Export Price**.
+Open the **Sales Pricing** tab (`#pricing`). Pricing Format lists three ZP02 key combinations:
+
+- **Customer / Your Reference / Material** is available with the existing template and runner.
+- **Customer / Incoterms / Dest. zone / Material** is preview only (เตรียมรองรับ).
+- **Cust.group / Incoterms / Dest. zone / Material** is preview only (เตรียมรองรับ).
+
+The selected SAP combination's full name appears below the form. Preview choices disable
+data upload, row limit, data-template download, validation and enqueue until their input
+layouts and SAP steps are supplied. The shared Config Template remains available.
+The backend continues to accept only the existing `zp02` format; preview values cannot run.
+
 This uses the existing shared SAP FIFO worker, logon config, validation-before-enqueue,
 editable row limit, stop/cancel, task cards, row pagination, downloads and deletion.
 Repeated ZP02 tasks are supported. Other SAP runners and their error policies are unchanged.
