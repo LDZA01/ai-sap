@@ -15,6 +15,7 @@ from app.info_record_reader import INFO_RECORD_FORMAT, REQUIRED_HEADERS as INFO_
 from app.info_record_flag_reader import INFO_RECORD_FLAG_FORMAT
 from app.info_record_flag_actions import FLAG_RESULT_HEADERS
 from app.min_max_stock_reader import MIN_MAX_STOCK_FORMAT, REQUIRED_HEADERS as STOCK_HEADERS
+from app.pricing_reader import PRICING_FORMAT, SHEET_NAME as PRICING_SHEET
 
 
 @dataclass(frozen=True)
@@ -52,6 +53,27 @@ def _characteristic(title: str, format_name: str, example: str, guidance: str) -
 
 
 TEMPLATES = {
+    PRICING_FORMAT: InputTemplate(
+        "ZP02 – Export Price", "Template_ZP02_Upload.xlsx",
+        "Customer ที่ B1 และ Reference ที่ B2 จำเป็น · ข้อมูลเริ่มแถว 4 · กรอกครบแล้ว Save ครั้งเดียว · Upload Status เป็นผลจากระบบ ห้ามแก้โดยไม่ตรวจ SAP",
+        {
+            "Material": MATERIAL,
+            "Status": Column("", "ช่องตามตาราง SAP เดิม ไม่ใช้เป็นผลรัน; เว้นว่าง", "output", False),
+            "Description": Column("", "ไม่ใช้เป็น Input; เว้นว่าง", "output", False),
+            "Proc. Status": Column("", "ไม่ใช้เป็น Input; เว้นว่าง", "output", False),
+            "Amount": Column(7.03, "ราคาตั้งแต่ 0 ใช้ตัวเลขตามปกติ ไม่ใส่คั่นหลักพัน", "number", purpose="update"),
+            "Currency": Column("USD", "รหัสสกุลเงินตาม SAP", purpose="update"),
+            "Per": Column(1, "จำนวนต่อหน่วยราคา เป็นจำนวนเต็มมากกว่า 0", "number", purpose="update"),
+            "UoM": Column("KG", "หน่วยตาม SAP และ Material", purpose="update"),
+            "Cal. Type": Column("", "ยังไม่รองรับการกรอกช่องนี้; เว้นว่าง", "output", False),
+            "Scale": Column("", "ยังไม่รองรับการกรอกช่องนี้; เว้นว่าง", "output", False),
+            "Valid From": Column("01.10.2026", "วันเริ่ม DD.MM.YYYY หรือวันที่ Excel", purpose="update"),
+            "Valid To": Column("31.12.9999", "วันสิ้นสุดต้องไม่ก่อนวันเริ่ม; ช่วงวันของ Material เดียวกันต้องไม่ทับกันในไฟล์", purpose="update"),
+            "Upload Status": Column("", "ผล Success / Error / Processing / Review Required; อย่าใช้ Status เดิมแทน", "output", False),
+            "Upload Message": Column("", "ข้อความผลจาก SAP; ระบบกรอกให้", "output", False),
+            "Upload Fingerprint": Column("", "ระบบใช้ตรวจข้อมูล Success เมื่อรันซ้ำ; ห้ามแก้", "output", False),
+        },
+    ),
     "paper": _characteristic("Paper Y/N", "paper", "Yes", "Paper ใช้ Yes / No / E ตามค่าที่ต้องการใน SAP"),
     "vendor": _characteristic("Vendor", "vendor", "00100509", "กรอก Vendor code เป็นรหัสผู้ขาย ไม่ใช่ชื่อบริษัท"),
     "edgeband_vendor": _characteristic("Edgeband Vendor", "edgeband_vendor", "00100509", "กรอก Vendor code เป็นรหัสผู้ขายสำหรับ Edgeband"),
@@ -246,6 +268,29 @@ def build_template(format_name: str) -> bytes:
         guide.row_dimensions[1].height = 18
         guide.row_dimensions[10].height = 8
         guide.freeze_panes = "A12"
+        if format_name == PRICING_FORMAT:
+            data.insert_rows(1, 2)
+            data.title = PRICING_SHEET
+            data.freeze_panes = "A4"
+            for row_number, name in ((1, "Customer"), (2, "Reference")):
+                data.cell(row_number, 1, name)
+                for column in (1, 2):
+                    cell = data.cell(row_number, column)
+                    cell.font = Font(name="Calibri", size=11, color="000000")
+                    cell.number_format = "@"
+                    cell.fill = PatternFill("solid", fgColor="D9D9D9" if column == 1 else "FFFFFF")
+            guide["B2"] = "กรอก Customer ที่ B1 และ Reference ที่ B2 ในชีต ZP02_Upload; ข้อมูลเริ่มแถว 4"
+            guide["B5"] = "รับ .xlsx และ .xlsm เฉพาะข้อมูล; ระบบไม่รัน Macro และดาวน์โหลดผลเป็น .xlsx"
+            for name, example, guidance in (
+                ("Customer (B1)", "301955", "รหัส Customer ตาม SAP; เก็บเป็น Text"),
+                ("Reference (B2)", "RP20261002", "Your Reference สำหรับทุกรายการในไฟล์"),
+            ):
+                guide.append([name, "ค้นหา / ระบุรายการ", "จำเป็น", example, guidance])
+                for cell in guide[guide.max_row]:
+                    cell.font = Font(name="Calibri", size=11)
+                    cell.alignment = Alignment(vertical="top", wrap_text=True)
+                    cell.fill = PatternFill("solid", fgColor="D9D9D9" if cell.column < 3 else "FFFFFF")
+                guide.row_dimensions[guide.max_row].height = 32
         workbook.active = 0
         output = BytesIO()
         workbook.save(output)

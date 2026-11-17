@@ -41,7 +41,7 @@ class TaskStore:
                 CREATE TABLE IF NOT EXISTS tasks (
                     seq INTEGER PRIMARY KEY,
                     id TEXT NOT NULL UNIQUE,
-                    kind TEXT NOT NULL CHECK(kind IN ('mm02','bom')),
+                    kind TEXT NOT NULL CHECK(kind IN ('mm02','bom','pricing')),
                     format_name TEXT NOT NULL,
                     filename TEXT NOT NULL,
                     row_limit INTEGER,
@@ -85,7 +85,52 @@ class TaskStore:
             row_columns = {row[1] for row in connection.execute("PRAGMA table_info(task_rows)")}
             if "info_record" not in row_columns:
                 connection.execute("ALTER TABLE task_rows ADD COLUMN info_record TEXT NOT NULL DEFAULT ''")
-            connection.execute("PRAGMA user_version=3")
+            connection.commit()
+            self._migrate_pricing_kind(connection)
+            connection.execute("PRAGMA user_version=4")
+
+    def _migrate_pricing_kind(self, connection):
+        """Rebuild only the CHECK constraint, preserving IDs and child row history."""
+        schema = connection.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='tasks'").fetchone()[0]
+        if "'pricing'" in schema:
+            return
+        old_constraint = "CHECK(kind IN ('mm02','bom'))"
+        if old_constraint not in schema:
+            raise RuntimeError("Unknown tasks schema; cannot safely migrate Sales Pricing")
+        backup_path = self.path.with_name(self.path.name + ".pre-pricing.bak")
+        if not backup_path.exists():
+            pending_backup = backup_path.with_suffix(backup_path.suffix + ".tmp")
+            backup = sqlite3.connect(pending_backup)
+            try:
+                connection.backup(backup)
+            finally:
+                backup.close()
+            pending_backup.replace(backup_path)
+        indexes = [row[0] for row in connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name='tasks' AND sql IS NOT NULL"
+        )]
+        columns = [row[1] for row in connection.execute("PRAGMA table_info(tasks)")]
+        names = ",".join('"' + name.replace('"', '""') + '"' for name in columns)
+        new_schema = schema.replace(old_constraint, "CHECK(kind IN ('mm02','bom','pricing'))")
+        # Use the existing CREATE body, retaining every column/default and its constraints.
+        new_schema = "CREATE TABLE tasks_pricing_migration " + new_schema[new_schema.index("("):]
+        connection.execute("PRAGMA foreign_keys=OFF")
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(new_schema)
+            connection.execute(f"INSERT INTO tasks_pricing_migration({names}) SELECT {names} FROM tasks")
+            connection.execute("DROP TABLE tasks")
+            connection.execute("ALTER TABLE tasks_pricing_migration RENAME TO tasks")
+            for sql in indexes:
+                connection.execute(sql)
+            if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                raise RuntimeError("Foreign key validation failed during Sales Pricing migration")
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.execute("PRAGMA foreign_keys=ON")
 
     def recover(self):
         with self.connection() as connection:
@@ -172,15 +217,17 @@ class TaskStore:
     def request_stop(self, task_id):
         with self.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            row = connection.execute("SELECT state FROM tasks WHERE id=?", (task_id,)).fetchone()
+            row = connection.execute("SELECT state,kind FROM tasks WHERE id=?", (task_id,)).fetchone()
             if not row:
                 raise KeyError(task_id)
             if row["state"] == "queued":
                 connection.execute("UPDATE tasks SET state='cancelled',finished_at=?,message=? WHERE id=?",
                                    (time.time(), "ยกเลิกก่อนเริ่มงาน", task_id))
             elif row["state"] == "running":
+                message = ("กำลังหยุดก่อน Save รวม; หากเริ่ม Save แล้วจะรอผลบันทึก"
+                           if row["kind"] == "pricing" else "กำลังหยุดหลังจบรายการปัจจุบัน")
                 connection.execute("UPDATE tasks SET state='stopping',message=? WHERE id=?",
-                                   ("กำลังหยุดหลังจบรายการปัจจุบัน", task_id))
+                                   (message, task_id))
         return self.get(task_id)
 
     def pause(self, paused, reason=""):

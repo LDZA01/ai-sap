@@ -241,6 +241,7 @@ form[aria-busy="true"] .button:disabled {
 
 .tabs {
   display:flex;
+  overflow-x:auto;
   gap:26px;
   border-bottom:1px solid var(--line);
   margin:25px 0 26px
@@ -249,6 +250,7 @@ form[aria-busy="true"] .button:disabled {
 .tab {
   position:relative;
   display:flex;
+  flex-shrink:0;
   align-items:center;
   gap:10px;
   padding:13px 0 16px;
