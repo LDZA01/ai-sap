@@ -459,6 +459,12 @@ input[type=file]::file-selector-button {
   color:var(--error)
 }
 
+.notice.preview {
+  background:#f4f7fa;
+  border-color:#d8e2eb;
+  color:var(--muted)
+}
+
 .notice.warning {
   background:#fff8ec;
   border-color:#e8d5ad;

@@ -6,7 +6,7 @@
   const flagActionLabels = {on: 'ตั้ง Flag', off: 'ยกเลิก Flag', keep: 'ไม่เปลี่ยน'};
   const stateLabels = {queued: 'รอคิว', running: 'กำลังทำ', stopping: 'กำลังหยุด…', completed: 'เสร็จแล้ว', stopped: 'หยุดแล้ว', cancelled: 'ยกเลิกแล้ว', failed: 'เกิดข้อผิดพลาด', interrupted: 'งานถูกขัดจังหวะ'};
   const activeStates = new Set(['queued', 'running', 'stopping']);
-  formats.zp02 = 'ZP02 – Export Price · VK11';
+  formats.zp02 = 'ZP02 – Customer / Your Reference / Material · VK11';
   const kinds = ['mm02', 'bom', 'pricing'];
   const tabHashes = {mm02: '#updates', bom: '#bom', pricing: '#pricing'};
   const cards = Object.fromEntries(kinds.map(kind => [kind, new Map()]));
@@ -162,6 +162,10 @@
     let validating = false;
     let submitting = false;
 
+    function isPreviewFormat() {
+      return kind === 'pricing' && form.elements.format_name.selectedOptions[0].dataset.preview === 'true';
+    }
+
     function updateColumns() {
       if (kind === 'mm02') {
         const format = form.elements.format_name.value;
@@ -185,6 +189,17 @@
           ? 'อัปเดต tolerance และ Tax Code จาก Excel · Plnt เว้นว่างได้ · Tax Code ว่างจะคงค่าเดิมใน SAP'
           : isMinMaxStock ? 'อัปเดต Min และ Max ของ Material โดยใช้ Plant ของแต่ละแถวจากไฟล์ Excel'
           : 'อัปเดตค่า classification จาก Excel เพิ่มงาน type เดิมเข้าคิวได้ระหว่างรัน';
+      } else if (kind === 'pricing') {
+        const selected = form.elements.format_name.selectedOptions[0];
+        const preview = isPreviewFormat();
+        document.getElementById('pricing-combination').textContent = 'Key Combination: ' + selected.dataset.combination;
+        form.elements.format_name.title = selected.textContent;
+        document.getElementById('pricing-preview').hidden = !preview;
+        document.getElementById('pricing-input-guide').hidden = preview;
+        document.getElementById('pricing-template-download').hidden = preview;
+        document.getElementById('pricing-template-preview').hidden = !preview;
+        form.elements.pricing_file.disabled = preview || submitting;
+        rowLimit.disabled = preview || submitting;
       }
       updateButtons();
     }
@@ -194,13 +209,16 @@
       const limitValid = !rowLimit || rowLimit.validity.valid;
       const flagActive = kind === 'mm02' && form.elements.format_name.value === 'info_record_flag';
       const flagsValid = !flagActive || flagFields.some(field => field.value !== 'keep');
+      const preview = isPreviewFormat();
       if (flagFields.length) flagFields[0].setCustomValidity(flagsValid ? '' : 'กรุณาเลือกตั้งหรือยกเลิก Flag อย่างน้อยหนึ่งช่อง');
       form.setAttribute('aria-busy', String(validating || submitting));
-      validateButton.disabled = validating || submitting;
+      validateButton.disabled = preview || validating || submitting;
+      validateButton.title = preview ? 'Key Combination นี้อยู่ระหว่างเตรียมรองรับ' : '';
       validateButton.textContent = validating ? 'กำลังตรวจ…' : 'ตรวจไฟล์';
-      addButton.disabled = !ready || !limitValid || !flagsValid || validating || submitting;
+      addButton.disabled = preview || !ready || !limitValid || !flagsValid || validating || submitting;
       addButton.textContent = submitting ? 'กำลังเพิ่ม…' : '＋ เพิ่มเข้าคิว';
-      addButton.title = !ready ? 'ตรวจไฟล์ให้ผ่านก่อนเพิ่มเข้าคิว'
+      addButton.title = preview ? 'Key Combination นี้อยู่ระหว่างเตรียมรองรับ'
+        : !ready ? 'ตรวจไฟล์ให้ผ่านก่อนเพิ่มเข้าคิว'
         : !limitValid ? 'Row Limit ต้องเป็นจำนวนเต็มตั้งแต่ 1 ขึ้นไป หรือเว้นว่างเพื่อทำทั้งหมด'
         : !flagsValid ? 'กรุณาเลือกตั้งหรือยกเลิก Flag อย่างน้อยหนึ่งช่อง' : '';
     }
@@ -232,7 +250,7 @@
     updateColumns();
 
     validateButton.addEventListener('click', async () => {
-      if (validating || submitting) return;
+      if (isPreviewFormat() || validating || submitting) return;
       validatedRevision = null;
       updateButtons();
       // Check the workbooks independently of the editable run limit.
@@ -265,7 +283,7 @@
     });
     form.addEventListener('submit', async event => {
       event.preventDefault();
-      if (validating || submitting) return;
+      if (isPreviewFormat() || validating || submitting) return;
       if (validatedRevision !== revision) {
         notice(form, 'กรุณาตรวจไฟล์ให้ผ่านก่อนเพิ่มเข้าคิว', true);
         validateButton.focus();

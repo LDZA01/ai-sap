@@ -184,7 +184,7 @@
 
     <section id="panel-pricing" class="tab-panel" role="tabpanel" aria-labelledby="tab-pricing" hidden>
       <div class="section-heading">
-        <div><h2>Sales Pricing</h2><p>สร้างราคา ZP02 สำหรับ Customer / Your Reference / Material · กรอกครบแล้ว Save ครั้งเดียว</p></div>
+        <div><h2>Sales Pricing</h2><p>สร้างราคา ZP02 · เลือก Key Combination ตามข้อมูลที่ต้องการใช้</p></div>
         <span class="module-badge">VK11</span>
       </div>
       <section class="upload-panel">
@@ -192,7 +192,11 @@
         <form id="form-pricing" data-kind="pricing">
           <div class="form-grid">
             <label>Pricing Format
-              <select name="format_name" required><option value="zp02">ZP02 – Export Price</option></select>
+              <select name="format_name" aria-describedby="pricing-combination pricing-preview" required>
+                <option value="zp02" data-combination="Customer/Your Reference/Material">ZP02 – Customer / Reference / Material</option>
+                <option value="zp02_customer_incoterms" data-combination="Customer/Incoterms/Dest. zone/Material" data-preview="true">ZP02 – Customer / Incoterms / Dest. zone / Material</option>
+                <option value="zp02_customer_group_incoterms" data-combination="Cust.group/Incoterms/Dest. zone/Material" data-preview="true">ZP02 – Customer Group / Incoterms / Dest. zone / Material</option>
+              </select>
             </label>
             <label>SAP Logon Config Excel<input type="file" name="config_file" accept=".xlsx" required></label>
             <label>ZP02 Excel<input type="file" name="pricing_file" accept=".xlsx,.xlsm" required></label>
@@ -202,12 +206,17 @@
           </div>
           <div class="template-guide">
             <a class="button secondary" href="/api/templates/logon_config" download>↓ ดาวน์โหลด Config Template</a>
-            <a class="button secondary" href="/api/templates/zp02" download>↓ ดาวน์โหลด Template · ZP02</a>
+            <a id="pricing-template-download" class="button secondary" href="/api/templates/zp02" download>↓ ดาวน์โหลด Template · ZP02</a>
+            <button id="pricing-template-preview" type="button" class="button secondary" disabled hidden>Template · เตรียมรองรับ</button>
           </div>
+          <p id="pricing-preview" class="notice preview" role="status" hidden>เตรียมรองรับ · ยังไม่เปิดใช้งาน Key Combination นี้ รอไฟล์ตัวอย่างและขั้นตอน SAP เพื่อทำ Template และรองรับการรัน</p>
           <div class="form-footer">
             <div>
-              <p class="form-hint">ชีต ZP02_Upload · Customer ที่ B1 · Reference ที่ B2 · ข้อมูลเริ่มแถว 4</p>
-              <p class="form-hint">กรอกทุกรายการตาม Row Limit แล้ว Save รวม · หยุดก่อน Save จะยกเลิกชุดที่ยังไม่บันทึก · ไม่รัน Macro ในไฟล์</p>
+              <p id="pricing-combination" class="form-hint">Key Combination: Customer/Your Reference/Material</p>
+              <div id="pricing-input-guide">
+                <p class="form-hint">ชีต ZP02_Upload · Customer ที่ B1 · Reference ที่ B2 · ข้อมูลเริ่มแถว 4</p>
+                <p class="form-hint">กรอกทุกรายการตาม Row Limit แล้ว Save รวม · หยุดก่อน Save จะยกเลิกชุดที่ยังไม่บันทึก · ไม่รัน Macro ในไฟล์</p>
+              </div>
             </div>
             <div class="form-actions">
               <button type="button" class="button secondary validate-button">ตรวจไฟล์</button>
