@@ -1,4 +1,4 @@
-"""ZP02 data only: never execute workbook macros or use SAP's Status column."""
+"""VK11 data only: never execute workbook macros or use SAP's Status column."""
 from __future__ import annotations
 
 import hashlib
@@ -14,8 +14,14 @@ from app.characteristic_reader import _ensure_xlsx, _text
 from app.info_record_reader import _identifier
 
 PRICING_FORMAT = "zp02"
+ZPD6_FORMAT = "zpd6"
 SHEET_NAME = "ZP02_Upload"
+ZPD6_SHEET = "ZPD6 - Cust - Ref"
+PRICING_SHEETS = {PRICING_FORMAT: SHEET_NAME, ZPD6_FORMAT: ZPD6_SHEET}
 INPUT_HEADERS = ("Material", "Amount", "Currency", "Per", "UoM", "Valid From", "Valid To")
+PRICING_HEADERS = {PRICING_FORMAT: INPUT_HEADERS, ZPD6_FORMAT: ("Ref.", "amount", "valid from", "valid to")}
+OPTIONAL_HEADERS = {ZPD6_FORMAT: ("Proc. Stat", "unit")}
+PRICING_FORMATS = frozenset(PRICING_SHEETS)
 OUTPUT_HEADERS = ("Upload Status", "Upload Message", "Upload Fingerprint")
 
 
@@ -34,11 +40,17 @@ class PricingItem:
     upload_status: str = ""
     upload_message: str = ""
     saved_fingerprint: str = ""
+    format_name: str = PRICING_FORMAT
+    processing_status: str = ""
+    unit: str = ""
 
     def fingerprint(self) -> str:
         values = [getattr(self, key) for key in (
             "customer", "reference", "material", "amount", "currency", "per", "uom", "valid_from", "valid_to"
         )]
+        # Preserve fingerprints of existing ZP02 results; other conditions are separate.
+        if self.format_name != PRICING_FORMAT:
+            values = [self.format_name, self.processing_status, self.unit, *values]
         return hashlib.sha256(json.dumps(values, ensure_ascii=False).encode("utf-8")).hexdigest()
 
     def already_saved(self) -> bool:
@@ -51,23 +63,26 @@ class PricingItem:
         )
 
 
-def _sheet(workbook):
-    if SHEET_NAME not in workbook.sheetnames:
-        raise ValueError(f"ZP02 requires sheet: {SHEET_NAME}")
-    return workbook[SHEET_NAME]
+def _sheet(workbook, format_name=PRICING_FORMAT):
+    name = PRICING_SHEETS[format_name]
+    if name not in workbook.sheetnames:
+        raise ValueError(f"{format_name.upper()} requires sheet: {name}")
+    return workbook[name]
 
 
-def _columns(sheet):
+def _columns(sheet, format_name=PRICING_FORMAT):
+    required = PRICING_HEADERS[format_name]
+    names = {name.casefold(): name for name in (*required, *OPTIONAL_HEADERS.get(format_name, ()), *OUTPUT_HEADERS)}
     columns = {}
     for cell in next(sheet.iter_rows(min_row=3, max_row=3)):
-        name = _text(cell.value)
-        if name in (*INPUT_HEADERS, *OUTPUT_HEADERS):
+        name = names.get(_text(cell.value).casefold())
+        if name is not None:
             if name in columns:
-                raise ValueError(f"Duplicate ZP02 header: {name}")
+                raise ValueError(f"Duplicate {format_name.upper()} header: {name}")
             columns[name] = cell.column
-    missing = [name for name in INPUT_HEADERS if name not in columns]
+    missing = [name for name in required if name not in columns]
     if missing:
-        raise ValueError("ZP02 row 3 requires headers: " + ", ".join(missing))
+        raise ValueError(f"{format_name.upper()} row 3 requires headers: " + ", ".join(missing))
     return columns
 
 
@@ -99,7 +114,12 @@ def _date(cell, name, row_number):
     raise ValueError(f"Row {row_number}: {name} must be an Excel date or DD.MM.YYYY")
 
 
-def load_pricing(path: Path, limit: int | None = None) -> list[PricingItem]:
+def load_pricing(path: Path, limit: int | None = None, *, format_name=PRICING_FORMAT) -> list[PricingItem]:
+    if format_name == ZPD6_FORMAT:
+        from app.zpd6_pricing_reader import load_zpd6
+        return load_zpd6(path, limit=limit)
+    if format_name != PRICING_FORMAT:
+        raise ValueError("Sales Pricing format ไม่ถูกต้อง")
     if limit is not None and limit < 1:
         raise ValueError("Row limit must be at least 1")
     _ensure_xlsx(path)
@@ -156,18 +176,18 @@ def load_pricing(path: Path, limit: int | None = None) -> list[PricingItem]:
 
 
 class PricingStatusWriter:
-    def __init__(self, source: Path, output: Path):
+    def __init__(self, source: Path, output: Path, *, format_name=PRICING_FORMAT):
         # Export data/styles as .xlsx. VBA, embedded buttons and external links are not executed or retained.
         self.workbook = load_workbook(source, keep_vba=False, keep_links=False)
         self.path = output
         try:
-            self.sheet = _sheet(self.workbook)
-            self.columns = _columns(self.sheet)
+            self.sheet = _sheet(self.workbook, format_name)
+            self.columns = _columns(self.sheet, format_name)
             for name in OUTPUT_HEADERS:
                 if name not in self.columns:
                     self.columns[name] = self.sheet.max_column + 1
                     self.sheet.cell(3, self.columns[name], name)
-            self.workbook.active = self.workbook.sheetnames.index(SHEET_NAME)
+            self.workbook.active = self.workbook.sheetnames.index(self.sheet.title)
         except Exception:
             self.workbook.close()
             raise
