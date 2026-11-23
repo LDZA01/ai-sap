@@ -29,6 +29,7 @@ from test_task_queue import asgi_request, fake_result, make_task, wait_for, work
 
 
 ORIGIN = 'http://127.0.0.1:7001'
+PRD_ORIGIN = 'http://10.61.2.59:7000'
 PROFILE = {'display_name': 'PRD test', 'sap_logon_path': 'unused', 'connection_name': 'PRD', 'environment': 'PRD',
            'client': '240', 'username': 'TEST', 'language': 'EN', 'credential_mode': 'prompt_each_run'}
 
@@ -64,15 +65,17 @@ class MiroQueueTests(unittest.TestCase):
         self.profile = self.queue.store.save_miro_profile(uuid4().hex, PROFILE)
         self.queue.store.save_miro_settings(str(self.source), str(self.destination))
 
-    def request(self, method, path, value=None, *, remote=False, origin=ORIGIN):
+    def request(self, method, path, value=None, *, remote=False, origin=None):
         return asyncio.run(asgi_request(self.app, method, path, json.dumps(value).encode() if value else b'',
                                         client_host='192.0.2.2' if remote else '127.0.0.1',
-                                        server_host='127.0.0.1', port=7001, origin=origin))
+                                        server_host='10.61.2.59' if remote else '127.0.0.1',
+                                        port=7000 if remote else 7001,
+                                        origin=origin or (PRD_ORIGIN if remote else ORIGIN)))
 
-    def submit(self, mode='miro_post', *, key=None):
+    def submit(self, mode='miro_post', *, key=None, remote=False):
         options = {'profile_id': self.profile['id'], 'request_key': key or uuid4().hex,
                    'mode': mode, 'row_limit': 3, 'post_confirmed': mode == 'miro_post'}
-        status, payload = self.request('POST', '/api/tasks/miro', options)
+        status, payload = self.request('POST', '/api/tasks/miro', options, remote=remote)
         self.assertEqual(status, 201, payload)
         return json.loads(payload)['task']
 
@@ -120,17 +123,29 @@ class MiroQueueTests(unittest.TestCase):
 
     def test_miro_runs_after_mm02_with_download_and_teams_and_removes_selected_source(self):
         mm02 = make_task(self.queue)
+        status, page = self.request('GET', '/', remote=True)
+        self.assertEqual(status, 200)
+        for element in (b'tab-miro', b'panel-miro', b'form-miro', b'miro-job-form'):
+            self.assertIn(b'id="' + element + b'"', page)
         status, payload = self.request('PUT', '/api/miro/config', {
             'source_folder': str(self.source), 'destination_folder': str(self.destination),
             'webhook_url': 'https://example.api.powerplatform.com/workflow?sig=test-only',
-        })
+        }, remote=True)
+        self.assertEqual(status, 200, payload)
+        status, payload = self.request('GET', '/api/miro/config', remote=True)
         self.assertEqual(status, 200, payload)
         self.assertNotIn(b'test-only', payload)
+        config = json.loads(payload)
+        self.assertTrue(config['settings']['teams_configured'])
+        self.assertEqual(config['profiles'][0]['id'], self.profile['id'])
         key = uuid4().hex
-        miro = self.submit(key=key)
-        self.assertEqual(self.submit(key=key)['id'], miro['id'])
-        self.assertEqual(self.queue.store.snapshot('miro')['tasks'][0]['queue_position'], 2)
-        self.assertEqual(self.request('GET', '/api/tasks?kind=miro', remote=True)[0], 403)
+        options = {'profile_id': self.profile['id'], 'request_key': key, 'mode': 'miro_post', 'row_limit': 3}
+        self.assertEqual(self.request('POST', '/api/tasks/miro', options, remote=True)[0], 422)
+        miro = self.submit(key=key, remote=True)
+        self.assertEqual(self.submit(key=key, remote=True)['id'], miro['id'])
+        status, payload = self.request('GET', '/api/tasks?kind=miro', remote=True)
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(json.loads(payload)['tasks'][0]['queue_position'], 2)
 
         connect, credentials, enter, post, home = self.fixtures()
         with connect, credentials, enter, post, home, patch('app.miro.delivery.build_opener', return_value=MagicMock()) as http:
@@ -141,19 +156,21 @@ class MiroQueueTests(unittest.TestCase):
 
         self.assertEqual(self.events, ['mm02', 'miro'])
         self.assertEqual(self.queue.store.get(mm02['id'])['state'], 'completed')
-        status, payload = self.request('GET', '/api/tasks/' + miro['id'])
+        status, payload = self.request('GET', '/api/tasks/' + miro['id'], remote=True)
         self.assertEqual(status, 200, payload)
         card = json.loads(payload)
         self.assertEqual((card['state'], card['success'], card['skipped']), ('completed', 2, 1))
         self.assertFalse(self.workbook.exists())
         self.assertEqual((self.destination / miro['id'] / 'snapshot.xlsx').read_bytes(), self.original)
-        self.assertEqual(self.request('GET', card['result_url'].partition('?')[0], remote=True)[0], 403)
         status, payload = self.request('GET', card['result_url'], remote=True)
         self.assertEqual(status, 200)
+        result_path = card['result_url'].partition('?')[0]
+        self.assertEqual(self.request('GET', result_path, remote=True), (200, payload))
+        self.assertEqual(self.request('GET', result_path + '?key=wrong', remote=True)[0], 403)
         rows = parse_workbook(BytesIO(payload), include_existing_status=True)
         self.assertEqual([row['Processing Status'] for row in rows], ['SKIPPED', 'Pass', 'Pass', None, None])
         self.assertEqual(rows[1]['Document Number'], '5100000002')
-        self.assertEqual(notification['attachments'][0]['content']['actions'][0]['url'], ORIGIN + card['result_url'])
+        self.assertEqual(notification['attachments'][0]['content']['actions'][0]['url'], PRD_ORIGIN + card['result_url'])
         self.assertEqual(self.queue.store.miro_post_attempt(('PRD', '240', '3030', 'INVOICE-2')), ('5100000002', '2026'))
 
     def test_simulate_and_unconfirmed_posts_retain_source(self):
@@ -186,25 +203,27 @@ class MiroQueueTests(unittest.TestCase):
         profile = self.queue.store.save_miro_profile(uuid4().hex, {**PROFILE, 'credential_mode': 'windows_credential_manager'})
         payload = {'name': 'Accounting morning', 'profile_id': profile['id'], 'mode': 'miro_post', 'row_limit': 3,
                    'days': [0], 'time': '08:30', 'enabled': True}
-        self.assertEqual(self.request('PUT', '/api/miro/schedules', payload)[0], 422)
-        self.assertEqual(self.request('PUT', '/api/miro/schedules', {**payload, 'post_confirmed': True}, remote=True)[0], 403)
+        self.assertEqual(self.request('PUT', '/api/miro/schedules', payload, remote=True)[0], 422)
+        self.assertEqual(self.request('PUT', '/api/miro/schedules', {**payload, 'post_confirmed': True},
+                                      remote=True, origin='https://other.example')[0], 403)
         self.assertEqual(self.request('PUT', '/api/miro/schedules', {**payload, 'profile_id': self.profile['id'],
                                                                  'post_confirmed': True})[0], 422)
         with patch('app.miro.web.datetime', wraps=datetime) as clock:
             clock.now.return_value = datetime(2031, 1, 6, 8, 0, tzinfo=BANGKOK)
-            status, result = self.request('PUT', '/api/miro/schedules', {**payload, 'post_confirmed': True})
+            status, result = self.request('PUT', '/api/miro/schedules', {**payload, 'post_confirmed': True}, remote=True)
         self.assertEqual(status, 200, result)
         schedule_id = json.loads(result)['id']
         notify = Mock()
         dispatch_due_schedules(self.queue.store, notify, Event(),
                                now=datetime(2031, 1, 6, 8, 30, tzinfo=BANGKOK))
         notify.assert_called_once_with(True)
-        status, result = self.request('GET', '/api/tasks?kind=miro')
+        status, result = self.request('GET', '/api/tasks?kind=miro', remote=True)
         self.assertEqual(status, 200, result)
         task, = json.loads(result)['tasks']
         self.assertEqual((task['state'], task['queue_position'], task['schedule_name']), ('queued', 2, payload['name']))
+        self.assertEqual(self.queue.store.miro_job(task['id'])['intent']['web_origin'], PRD_ORIGIN)
         self.assertEqual(self.workbook.read_bytes(), self.original)
-        self.assertEqual(self.request('POST', f'/api/miro/schedules/{schedule_id}/disable')[0], 200)
+        self.assertEqual(self.request('POST', f'/api/miro/schedules/{schedule_id}/disable', remote=True)[0], 200)
         self.assertEqual(self.queue.store.get(task['id'])['state'], 'queued')
 
 

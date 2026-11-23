@@ -36,9 +36,7 @@
       <button id="tab-mm02" class="tab active" role="tab" aria-selected="true" aria-controls="panel-mm02" data-tab="mm02">Characteristic Update <span>MM02 / ME12 / ME15</span></button>
       <button id="tab-bom" class="tab" role="tab" aria-selected="false" aria-controls="panel-bom" tabindex="-1" data-tab="bom">SAP BOM Upload <span>CS01</span></button>
       <button id="tab-pricing" class="tab" role="tab" aria-selected="false" aria-controls="panel-pricing" tabindex="-1" data-tab="pricing">Sales Pricing <span>VK11</span></button>
-      {% if miro_operator %}
       <button id="tab-miro" class="tab" role="tab" aria-selected="false" aria-controls="panel-miro" tabindex="-1" data-tab="miro">Incoming Invoice <span>MIRO</span></button>
-      {% endif %}
     </nav>
 
     <section id="panel-mm02" class="tab-panel" role="tabpanel" aria-labelledby="tab-mm02">
@@ -255,7 +253,6 @@
       <div id="pricing-empty" class="empty-state"><span class="empty-icon">＋</span><h3>พร้อมรับงานราคา</h3><p>ตรวจไฟล์ ZP02 แล้วเพิ่มเข้าคิวได้เลย</p></div>
     </section>
 
-    {% if miro_operator %}
     <section id="panel-miro" class="tab-panel" role="tabpanel" aria-labelledby="tab-miro" hidden>
       <div class="section-heading">
         <div><h2>Incoming Invoice</h2><p>ประมวลผล STOInvoice.xlsx ตามลำดับคิว SAP</p></div>
@@ -354,7 +351,6 @@
       </div>
       <div id="miro-empty" class="empty-state"><p>ยังไม่มีงาน MIRO ในคิว</p></div>
     </section>
-    {% endif %}
 
     <footer class="app-footer">เก็บผลทุกรายการจนกดลบงาน · ดูรายละเอียดทั้งหมดได้ทีละหน้า หรือดาวน์โหลด Excel · ลบงานที่จบแล้วเพื่อคืนพื้นที่ได้</footer>
   </main>

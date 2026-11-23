@@ -26,7 +26,7 @@ from app.info_record_flag_actions import FlagActions
 from app.input_templates import TEMPLATES, build_logon_template, build_template, template_specs
 from app.min_max_stock_reader import MIN_MAX_STOCK_FORMAT, load_min_max_stock
 from app.miro.delivery import result_url as miro_result_url
-from app.miro.web import is_miro_operator, register_miro_routes, require_miro_operator
+from app.miro.web import register_miro_routes, require_miro_origin
 from app.pricing_reader import PRICING_FORMAT, PRICING_FORMATS, load_pricing
 from app.task_queue import TaskQueue
 from app.task_store import DETAIL_PAGE_SIZE
@@ -119,8 +119,7 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
     async def index(request: Request):
         return templates.TemplateResponse(
             request=request, name="index.html",
-            context={"asset_versions": asset_versions, "input_templates": template_specs(),
-                     "miro_operator": is_miro_operator(request)},
+            context={"asset_versions": asset_versions, "input_templates": template_specs()},
             headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
         )
 
@@ -240,35 +239,28 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
             raise HTTPException(422, str(exc)) from exc
 
     @application.get("/api/tasks")
-    async def tasks(request: Request, kind: Literal["mm02", "bom", "pricing", "miro"] = "mm02", before: int | None = None,
+    async def tasks(kind: Literal["mm02", "bom", "pricing", "miro"] = "mm02", before: int | None = None,
                     limit: int = Query(20, ge=1, le=100)):
-        if kind == 'miro':
-            require_miro_operator(request)
         snapshot = await asyncio.to_thread(service.store.snapshot, kind, before, limit)
         snapshot["tasks"] = [_public_task(task, service.store) for task in snapshot["tasks"]]
         snapshot["deleted_ids"] = list(service.deleted_ids)
         return snapshot
 
-    def require_task(task_id, request, *, share_key=None):
+    def require_task(task_id):
         task = service.store.get(task_id)
         if task is None:
             raise HTTPException(404, "ไม่พบ task")
-        if task['kind'] == 'miro':
-            job = service.store.miro_job(task_id) if share_key else None
-            if not (job and job['result_sha256'] and share_key.isascii()
-                    and compare_digest(job['share_key'], share_key)):
-                require_miro_operator(request)
         return task
 
     @application.get("/api/tasks/{task_id}")
-    async def task(task_id: str, request: Request):
-        return _public_task(require_task(task_id, request), service.store)
+    async def task(task_id: str):
+        return _public_task(require_task(task_id), service.store)
 
     @application.get("/api/tasks/{task_id}/rows")
-    async def rows(task_id: str, request: Request, before: int | None = Query(None, ge=1),
+    async def rows(task_id: str, before: int | None = Query(None, ge=1),
                    after: int | None = Query(None, ge=1),
                    limit: int = Query(DETAIL_PAGE_SIZE, ge=1, le=DETAIL_PAGE_SIZE)):
-        task = require_task(task_id, request)
+        task = require_task(task_id)
         if before is not None and after is not None:
             raise HTTPException(422, "กรุณาระบุ before หรือ after อย่างใดอย่างหนึ่ง")
         def load_page():
@@ -290,7 +282,8 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
 
     @application.post("/api/tasks/{task_id}/stop")
     async def stop(task_id: str, request: Request):
-        require_task(task_id, request)
+        if require_task(task_id)['kind'] == 'miro':
+            require_miro_origin(request)
         return {"task": _public_task(await asyncio.to_thread(service.stop, task_id), service.store)}
 
     @application.post("/characteristic/stop")
@@ -299,7 +292,8 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
 
     @application.delete("/api/tasks/{task_id}")
     async def delete(task_id: str, request: Request):
-        require_task(task_id, request)
+        if require_task(task_id)['kind'] == 'miro':
+            require_miro_origin(request)
         try:
             await asyncio.to_thread(service.delete, task_id)
         except PermissionError as exc:
@@ -319,8 +313,8 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
         return {"ok": True}
 
     @application.get("/api/tasks/{task_id}/download/{artifact}")
-    async def download_task(task_id: str, artifact: Literal["result", "log"], request: Request, key: str | None = None):
-        task = require_task(task_id, request, share_key=key if artifact == 'result' else None)
+    async def download_task(task_id: str, artifact: Literal["result", "log"], key: str | None = None):
+        task = require_task(task_id)
         name = task["output_name" if artifact == "result" else "log_name"]
         if not name:
             raise HTTPException(404, "ยังไม่มีไฟล์ผล")
@@ -330,6 +324,9 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
             raise HTTPException(404, "ไม่พบไฟล์ผล")
         if task['kind'] == 'miro' and artifact == 'result':
             job = service.store.miro_job(task_id)
+            if key is not None and not (job and job['result_sha256'] and key.isascii()
+                                        and compare_digest(job['share_key'], key)):
+                raise HTTPException(403, 'ลิงก์ดาวน์โหลด MIRO ไม่ถูกต้อง')
             if job and job['result_sha256']:
                 content = await asyncio.to_thread(path.read_bytes)
                 if sha256(content).hexdigest() != job['result_sha256']:

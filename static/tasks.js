@@ -467,7 +467,10 @@
         if (!window.confirm(`เพิ่มงาน Post เอกสารจริงใน ${label} สูงสุด ${data.row_limit} ใบหรือไม่?\n\nเมื่อบันทึกผลครบตามจำนวนที่เลือก โปรแกรมจะลบ STOInvoice.xlsx จาก Source Folder และเก็บสำเนาทั้งไฟล์ไว้ใน Destination Folder`)) return;
         data.post_confirmed = true;
       }
-      miroRequestKey ||= crypto.randomUUID().replaceAll('-', '');
+      if (!miroRequestKey) {
+        const randomBytes = crypto.getRandomValues(new Uint8Array(16));
+        miroRequestKey = Array.from(randomBytes, byte => byte.toString(16).padStart(2, '0')).join('');
+      }
       data.request_key = miroRequestKey;
       submittingMiro = true;
       setMiroButton();
