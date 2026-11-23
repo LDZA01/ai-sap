@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from copy import copy
 from functools import lru_cache
 from io import BytesIO
 
@@ -15,7 +16,8 @@ from app.info_record_reader import INFO_RECORD_FORMAT, REQUIRED_HEADERS as INFO_
 from app.info_record_flag_reader import INFO_RECORD_FLAG_FORMAT
 from app.info_record_flag_actions import FLAG_RESULT_HEADERS
 from app.min_max_stock_reader import MIN_MAX_STOCK_FORMAT, REQUIRED_HEADERS as STOCK_HEADERS
-from app.pricing_reader import PRICING_FORMAT, ZPD6_FORMAT, ZPL1_FORMAT, PRICING_SHEETS
+from app.pricing_reader import PRICING_FORMAT, ZPD6_FORMAT, ZPL1_FORMAT, ZPL3_FORMAT, PRICING_SHEETS
+from app.zpl3_pricing_reader import ZPL3_COLUMNS
 
 
 @dataclass(frozen=True)
@@ -176,6 +178,31 @@ TEMPLATES = {
 }
 
 
+TEMPLATES[ZPL3_FORMAT] = InputTemplate(
+    "ZPL3 – HPL-Prd.Type / Plate / Thickness / Width(Ft) / Length(Ft) / ColorGrp",
+    "Template_ZPL3_HPL.xlsx",
+    "ชีต adjust HPL · ข้อมูล F:X เริ่มแถว 4 · ไม่ใช้ Customer/Ref · THB / 1 PC · กรอกครบแล้ว Save รวม",
+    {
+        "Prd.type": TEMPLATES[ZPL1_FORMAT].columns["Product Type"],
+        "HPL PF Grade": Column(0, "คีย์นี้ไม่ใช้ PF Grade; ใส่ 0 หรือเว้นว่าง", required=False),
+        "HPL plate": Column("09", "รหัส HPL Plate สำหรับ SAP; เก็บเป็น Text เพื่อรักษาเลขศูนย์นำหน้า"),
+        "thickness": TEMPLATES[ZPL1_FORMAT].columns["HPL Thickness"],
+        "width": TEMPLATES[ZPL1_FORMAT].columns["HPL Width (Ft.)"],
+        "length": TEMPLATES[ZPL1_FORMAT].columns["HPL Length (Ft.)"],
+        "color group": TEMPLATES[ZPL1_FORMAT].columns["HPL Color Grp"],
+        "special": Column("", "คีย์นี้ไม่ใช้ Special; เว้นว่าง", required=False),
+        "amount": Column(585, "ราคาตั้งแต่ 0 บาท ต่อ 1 PC", "number", purpose="update"),
+        "Currency": Column("THB", "กรอก THB หรือเว้นว่างเพื่อใช้ THB", required=False, purpose="update"),
+        "Per": Column(1, "กรอก 1 หรือเว้นว่างเพื่อใช้ 1", "number", False, "update"),
+        "UoM": Column("PC", "กรอก PC หรือเว้นว่างเพื่อใช้ PC", required=False, purpose="update"),
+        "Calculation Type": Column("C", "กรอก C หรือเว้นว่างเพื่อใช้ค่าเริ่มต้น SAP", required=False, purpose="update"),
+        "valid from": TEMPLATES[ZPL1_FORMAT].columns["Valid From"],
+        "valid to": TEMPLATES[ZPL1_FORMAT].columns["Valid To"],
+        **{name: column for name, column in TEMPLATES[ZPL1_FORMAT].columns.items() if column.kind == "output"},
+    },
+)
+
+
 def template_specs() -> dict:
     """The page and downloads use the same column descriptions."""
     return {
@@ -302,7 +329,25 @@ def build_template(format_name: str) -> bytes:
         guide.row_dimensions[1].height = 18
         guide.row_dimensions[10].height = 8
         guide.freeze_panes = "A12"
-        if format_name == ZPL1_FORMAT:
+        if format_name == ZPL3_FORMAT:
+            # Match F:X of the supplied adjust HPL sheet, without lookup formulas.
+            destinations = {**ZPL3_COLUMNS, "Upload Status": 25, "Upload Message": 26, "Upload Fingerprint": 27}
+            dimensions = {name: copy(data.column_dimensions[get_column_letter(index)])
+                          for index, name in enumerate(spec.columns, 1)}
+            for index, name in reversed(list(enumerate(spec.columns, 1))):
+                letter = get_column_letter(index)
+                data.move_range(f"{letter}1:{letter}201", rows=2, cols=destinations[name]-index)
+            for letter in list(data.column_dimensions):
+                del data.column_dimensions[letter]
+            for name, dimension in dimensions.items():
+                letter = get_column_letter(destinations[name])
+                dimension.index = letter
+                data.column_dimensions[letter] = dimension
+            data.title = PRICING_SHEETS[format_name]
+            data.freeze_panes = "F4"
+            guide["B2"] = "ชีต adjust HPL: หัวคอลัมน์แถว 3 ข้อมูล F:X เริ่มแถว 4; กรอกรหัส SAP โดยตรง ไม่ใช้ Customer/Ref"
+            guide["B5"] = "รับ .xlsx/.xlsm; ถ้าใช้สูตร ให้คำนวณใหม่และ Save ใน Excel ก่อนอัปโหลด; ระบบไม่รัน Macro"
+        elif format_name == ZPL1_FORMAT:
             data.insert_rows(1, 9)
             data.title = PRICING_SHEETS[format_name]
             data.freeze_panes = "A11"

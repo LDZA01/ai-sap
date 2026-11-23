@@ -5,7 +5,7 @@ import time
 from collections import Counter
 from decimal import Decimal, InvalidOperation
 
-from app.pricing_reader import PricingItem, PRICING_FORMAT, ZPD6_FORMAT, ZPL1_FORMAT, ZPL1_KEYS, PRICING_FORMATS
+from app.pricing_reader import PricingItem, PRICING_FORMAT, ZPD6_FORMAT, ZPL3_FORMAT, HPL_FORMATS, ZPL1_KEYS, PRICING_FORMATS
 from app.sap_gui import SapGuiClient, SapMessage
 
 TABLE_ID = "wnd[0]/usr/tblSAPMV13ATCTRL_FAST_ENTRY"
@@ -77,14 +77,16 @@ class Vk11PricingRunner:
         self.identity = "reference" if format_name == ZPD6_FORMAT else "material"
         self.value_ids = ZPD6_VALUE_IDS if format_name == ZPD6_FORMAT else VALUE_IDS
         self.key_combination = "Customer/Your Reference" if format_name == ZPD6_FORMAT else KEY_COMBINATION
-        if format_name == ZPL1_FORMAT:
+        if format_name in HPL_FORMATS:
             self.identity = "product_type"
             self.value_ids = ZPL1_VALUE_IDS
             self.key_combination = ZPL1_KEY_COMBINATION
-        self.key_fields = ZPL1_KEYS if format_name == ZPL1_FORMAT else (self.identity,)
+        if format_name == ZPL3_FORMAT:
+            self.value_ids = {**ZPL1_VALUE_IDS, "calculation_type": "ctxtRV13A-KRECH[13,{row}]"}
+        self.key_fields = ZPL1_KEYS if format_name in HPL_FORMATS else (self.identity,)
 
     def _headers(self, item):
-        if self.format_name == ZPL1_FORMAT:
+        if self.format_name in HPL_FORMATS:
             return []
         fields = [(CUSTOMER_ID, item.customer)]
         if self.format_name == PRICING_FORMAT:
@@ -207,7 +209,7 @@ class Vk11PricingRunner:
         self._verify_materials(items, len(items), scan_all=complete)
 
     def _item_key(self, item):
-        if self.format_name == ZPL1_FORMAT:
+        if self.format_name in HPL_FORMATS:
             return (*self._hpl_key([getattr(item, name) for name in ZPL1_KEYS]), item.valid_from, item.valid_to)
         return self._identity_key(getattr(item, self.identity)), item.valid_from, item.valid_to
 
@@ -221,7 +223,7 @@ class Vk11PricingRunner:
                         raise InvalidOperation
                     result.append(str(number.normalize()))
                 except InvalidOperation:
-                    raise PricingRowError(f"Cannot verify ZPL1 {name}: {value!r}; nothing saved") from None
+                    raise PricingRowError(f"Cannot verify {self.condition_type} {name}: {value!r}; nothing saved") from None
             else:
                 result.append(self._code_key(value, numeric_padding=False))
         return tuple(result)
@@ -230,7 +232,7 @@ class Vk11PricingRunner:
         session = self.sap.session
         values = [session.findById(TABLE_ID + "/" + self.value_ids[name].format(row=visible)).Text.strip()
                   for name in (*self.key_fields, "valid_from", "valid_to")]
-        if self.format_name == ZPL1_FORMAT:
+        if self.format_name in HPL_FORMATS:
             return (*self._hpl_key(values[:6]), *values[6:])
         return self._identity_key(values[0]), values[1], values[2]
 
@@ -383,11 +385,13 @@ class Vk11PricingRunner:
             for name, suffix in self.value_ids.items():
                 if name == "processing_status" and not entry.processing_status:
                     continue
+                if name == "calculation_type" and not entry.calculation_type:
+                    continue
                 field = session.findById(TABLE_ID + "/" + suffix.format(row=visible))
                 if not field.Changeable:
                     raise PricingRowError(f"Excel row {entry.row_number}: VK11 input is not editable: {name}")
                 value = getattr(entry, name)
-                maximum = getattr(field, "MaxLength", None) if self.format_name in {ZPD6_FORMAT, ZPL1_FORMAT} else None
+                maximum = getattr(field, "MaxLength", None) if self.format_name in HPL_FORMATS or self.format_name == ZPD6_FORMAT else None
                 if maximum and len(value) > int(maximum):
                     raise PricingRowError(f"Excel row {entry.row_number}: {name} exceeds SAP field length {maximum}; nothing saved")
                 field.Text = value

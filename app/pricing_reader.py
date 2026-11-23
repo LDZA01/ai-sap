@@ -16,11 +16,13 @@ from app.info_record_reader import _identifier
 PRICING_FORMAT = "zp02"
 ZPD6_FORMAT = "zpd6"
 ZPL1_FORMAT = "zpl1"
+ZPL3_FORMAT = "zpl3"
+HPL_FORMATS = frozenset({ZPL1_FORMAT, ZPL3_FORMAT})
 ZPL1_KEYS = ("product_type", "hpl_plate", "hpl_thickness", "hpl_width", "hpl_length", "hpl_color_group")
 SHEET_NAME = "ZP02_Upload"
 ZPD6_SHEET = "ZPD6 - Cust - Ref"
-PRICING_SHEETS = {PRICING_FORMAT: SHEET_NAME, ZPD6_FORMAT: ZPD6_SHEET, ZPL1_FORMAT: "ZPL1"}
-HEADER_ROWS = {PRICING_FORMAT: 3, ZPD6_FORMAT: 3, ZPL1_FORMAT: 10}
+PRICING_SHEETS = {PRICING_FORMAT: SHEET_NAME, ZPD6_FORMAT: ZPD6_SHEET, ZPL1_FORMAT: "ZPL1", ZPL3_FORMAT: "adjust HPL"}
+HEADER_ROWS = {PRICING_FORMAT: 3, ZPD6_FORMAT: 3, ZPL1_FORMAT: 10, ZPL3_FORMAT: 3}
 INPUT_HEADERS = ("Material", "Amount", "Currency", "Per", "UoM", "Valid From", "Valid To")
 PRICING_HEADERS = {
     PRICING_FORMAT: INPUT_HEADERS, ZPD6_FORMAT: ("Ref.", "amount", "valid from", "valid to"),
@@ -56,10 +58,11 @@ class PricingItem:
     hpl_width: str = ""
     hpl_length: str = ""
     hpl_color_group: str = ""
+    calculation_type: str = ""
 
     @property
     def display_identifier(self):
-        if self.format_name == ZPL1_FORMAT:
+        if self.format_name in HPL_FORMATS:
             return " / ".join(getattr(self, name) for name in ZPL1_KEYS)
         return self.reference if self.format_name == ZPD6_FORMAT else self.material
 
@@ -70,8 +73,10 @@ class PricingItem:
         # Preserve fingerprints of existing ZP02 results; other conditions are separate.
         if self.format_name != PRICING_FORMAT:
             values = [self.format_name, self.processing_status, self.unit, *values]
-        if self.format_name == ZPL1_FORMAT:
+        if self.format_name in HPL_FORMATS:
             values.extend(getattr(self, name) for name in ZPL1_KEYS)
+        if self.format_name == ZPL3_FORMAT:
+            values.append(self.calculation_type)
         return hashlib.sha256(json.dumps(values, ensure_ascii=False).encode("utf-8")).hexdigest()
 
     def already_saved(self) -> bool:
@@ -92,6 +97,9 @@ def _sheet(workbook, format_name=PRICING_FORMAT):
 
 
 def _columns(sheet, format_name=PRICING_FORMAT):
+    if format_name == ZPL3_FORMAT:
+        from app.zpl3_pricing_reader import zpl3_columns
+        return zpl3_columns(sheet)
     required = PRICING_HEADERS[format_name]
     names = {name.casefold(): name for name in (*required, *OPTIONAL_HEADERS.get(format_name, ()), *OUTPUT_HEADERS)}
     columns = {}
@@ -137,6 +145,9 @@ def _date(cell, name, row_number):
 
 
 def load_pricing(path: Path, limit: int | None = None, *, format_name=PRICING_FORMAT) -> list[PricingItem]:
+    if format_name == ZPL3_FORMAT:
+        from app.zpl3_pricing_reader import load_zpl3
+        return load_zpl3(path, limit=limit)
     if format_name == ZPL1_FORMAT:
         from app.zpl1_pricing_reader import load_zpl1
         return load_zpl1(path, limit=limit)
@@ -208,6 +219,9 @@ class PricingStatusWriter:
         try:
             self.sheet = _sheet(self.workbook, format_name)
             self.columns = _columns(self.sheet, format_name)
+            if format_name == ZPL3_FORMAT:
+                from app.zpl3_pricing_reader import freeze_zpl3_inputs
+                freeze_zpl3_inputs(source, self.sheet)
             for name in OUTPUT_HEADERS:
                 if name not in self.columns:
                     self.columns[name] = self.sheet.max_column + 1
