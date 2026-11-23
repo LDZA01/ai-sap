@@ -16,8 +16,8 @@ from app.info_record_reader import INFO_RECORD_FORMAT, REQUIRED_HEADERS as INFO_
 from app.info_record_flag_reader import INFO_RECORD_FLAG_FORMAT
 from app.info_record_flag_actions import FLAG_RESULT_HEADERS
 from app.min_max_stock_reader import MIN_MAX_STOCK_FORMAT, REQUIRED_HEADERS as STOCK_HEADERS
-from app.pricing_reader import PRICING_FORMAT, ZPD6_FORMAT, ZPL1_FORMAT, ZPL3_FORMAT, PRICING_SHEETS
-from app.zpl3_pricing_reader import ZPL3_COLUMNS
+from app.pricing_reader import PRICING_FORMAT, ZPD6_FORMAT, ZPL1_FORMAT, ZPL3_FORMAT, ZPL3_MFB_FORMAT, PRICING_SHEETS
+from app.zpl3_pricing_reader import ZPL3_COLUMNS, MFB_COLUMNS
 
 
 @dataclass(frozen=True)
@@ -203,6 +203,24 @@ TEMPLATES[ZPL3_FORMAT] = InputTemplate(
 )
 
 
+TEMPLATES[ZPL3_MFB_FORMAT] = InputTemplate(
+    "ZPL3 – Cust / Your Ref. / Prd.Type / Prd.Cat / Emis / Thick / W. / L. / Col.Grp / SPC",
+    "Template_ZPL3_MFB.xlsx",
+    "ชีต adjust MFB · Customer G1 / Ref G2 จำเป็น · ข้อมูล F:X เริ่มแถว 4 · Special เว้นว่างได้ · THB / 1 PC",
+    {
+        "Prd.type": Column("MFMDF", "รหัส Product Type สำหรับ SAP"),
+        "Prd.cat": Column("M", "รหัส Product Category สำหรับ SAP"),
+        "emission": Column("A", "รหัส Emission สำหรับ SAP"),
+        "thickness": Column("P08", "รหัส Thickness สำหรับ SAP เช่น P08"),
+        **{name: TEMPLATES[ZPL3_FORMAT].columns[name] for name in ("width", "length")},
+        "color group": Column("1002", "รหัส Color Group สำหรับ SAP; เก็บเป็น Text"),
+        "special": Column("", "รหัส Special; เว้นว่างได้", required=False),
+        **{name: column for name, column in TEMPLATES[ZPL3_FORMAT].columns.items()
+           if name in {"amount", "Currency", "Per", "UoM", "Calculation Type", "valid from", "valid to"} or column.kind == "output"},
+    },
+)
+
+
 def template_specs() -> dict:
     """The page and downloads use the same column descriptions."""
     return {
@@ -329,9 +347,10 @@ def build_template(format_name: str) -> bytes:
         guide.row_dimensions[1].height = 18
         guide.row_dimensions[10].height = 8
         guide.freeze_panes = "A12"
-        if format_name == ZPL3_FORMAT:
+        if format_name in {ZPL3_FORMAT, ZPL3_MFB_FORMAT}:
             # Match F:X of the supplied adjust HPL sheet, without lookup formulas.
-            destinations = {**ZPL3_COLUMNS, "Upload Status": 25, "Upload Message": 26, "Upload Fingerprint": 27}
+            input_columns = MFB_COLUMNS if format_name == ZPL3_MFB_FORMAT else ZPL3_COLUMNS
+            destinations = {**input_columns, "Upload Status": 25, "Upload Message": 26, "Upload Fingerprint": 27}
             dimensions = {name: copy(data.column_dimensions[get_column_letter(index)])
                           for index, name in enumerate(spec.columns, 1)}
             for index, name in reversed(list(enumerate(spec.columns, 1))):
@@ -347,6 +366,21 @@ def build_template(format_name: str) -> bytes:
             data.freeze_panes = "F4"
             guide["B2"] = "ชีต adjust HPL: หัวคอลัมน์แถว 3 ข้อมูล F:X เริ่มแถว 4; กรอกรหัส SAP โดยตรง ไม่ใช้ Customer/Ref"
             guide["B5"] = "รับ .xlsx/.xlsm; ถ้าใช้สูตร ให้คำนวณใหม่และ Save ใน Excel ก่อนอัปโหลด; ระบบไม่รัน Macro"
+            if format_name == ZPL3_MFB_FORMAT:
+                data["F1"], data["F2"] = "Customer", "Ref"
+                for coordinate in ("F1", "F2", "G1", "G2"):
+                    data[coordinate].font = Font(name="Calibri", size=11)
+                    data[coordinate].number_format = "@"
+                    data[coordinate].fill = PatternFill("solid", fgColor="D9D9D9" if coordinate.startswith("F") else "FFFFFF")
+                guide["B2"] = "ชีต adjust MFB: Customer ที่ G1 / Ref ที่ G2 จำเป็น; หัวคอลัมน์แถว 3 ข้อมูล F:X เริ่มแถว 4"
+                guide.append(["Customer (G1)", "ค้นหา / ระบุรายการ", "จำเป็น", "301955", "รหัส Customer สำหรับทุกรายการ"])
+                guide.append(["Ref (G2)", "ค้นหา / ระบุรายการ", "จำเป็น", "RP20261001", "Your Reference สำหรับทุกรายการ; เก็บเป็น Text"])
+                for row in guide.iter_rows(min_row=guide.max_row-1, max_row=guide.max_row):
+                    for cell in row:
+                        cell.font = Font(name="Calibri", size=11)
+                        cell.alignment = Alignment(vertical="top", wrap_text=True)
+                        cell.fill = PatternFill("solid", fgColor="D9D9D9" if cell.column < 3 else "FFFFFF")
+                    guide.row_dimensions[row[0].row].height = 32
         elif format_name == ZPL1_FORMAT:
             data.insert_rows(1, 9)
             data.title = PRICING_SHEETS[format_name]

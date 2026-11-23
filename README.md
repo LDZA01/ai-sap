@@ -256,6 +256,45 @@ halts the task and pauses the queue. Login failures and failures persisting resu
 also stop processing. ME12/MM02/BOM error policies are unchanged.
 Results use `_me15_result.xlsx`.
 
+### Sales Pricing — ZPL3 MFB Customer / Reference keys (VK11)
+
+Select **ZPL3 – Cust / Your Ref. / Prd.Type / Prd.Cat / Emis / Thick / W. / L. / Col.Grp / SPC**.
+Its internal format is `zpl3_mfb`; the SAP condition type remains **ZPL3**.
+The exact radio label is
+`Cust/Your Ref./Prd.Type/Prd.Cat/Emis/Thick/W./L./Col.Grp/SPC`.
+
+Only **`adjust MFB`** is consumed. Customer at G1 and Ref at G2 are required and
+are explicitly written and read back in SAP. Headers are on row 3, data starts
+at row 4. F:L contains SAP Product Type, Product Category, Emission, Thickness,
+Width, Length and Color Group; P is optional Special. Q is Amount; R/S/T use
+THB / 1 / PC (or blank defaults). U accepts C/blank. W/X contain validity dates.
+The template uses these same cells and accepts SAP codes directly, without lookup
+formulas. Customer/Ref and codes preserve leading zeros.
+
+Saved formula results, result reupload and final batch Save reuse the HPL pricing
+flow. Recalculate and Save formula-based inputs in Excel before uploading.
+The original MFB workbook has trailing VLOOKUP error scaffolding: rows are skipped
+only when helper A:D, price Q and Special P are blank and F:I contain blanks or unresolved
+lookup formulas. A helper input, Special, an entered price or a resolved key prevents that
+skip; invalid/partial records are then reported normally. Other tabs are not
+used to evaluate formulas. The original workbook is never changed.
+
+Keys include all eight MFB fields (including blank/nonblank Special). Duplicate
+keys are rejected before queueing, including nonoverlapping periods: QAS returns
+"Condition record with same key is already being processed" within a batch.
+Use separate tasks for separate periods of one key. Outputs download as
+`zpl3_mfb_result.xlsx` and cards show MFB Key. Existing pricing formats, their
+fingerprints and their key combinations retain their behavior.
+
+Verification covers the original nine populated rows, cached formulas and
+unfilled scaffolding, Special, header readback, eight-field key corruption,
+multi-page sorting, Stop, errors, result reupload and API/template integration.
+An isolated QAS session verified the original nine rows and 27 reversed rows with
+unique composite keys. Repeated-key locking was reproduced and is now checked
+before queueing. Stop and oversized Special were also checked. No live Save was
+issued; unsaved inputs were discarded, the test session closed, and the source
+hash stayed unchanged. Save/unknown-dialog handling uses simulated SAP tests.
+
 ### Sales Pricing — ZPL3 HPL keys (VK11)
 
 Select **ZPL3 – HPL-Prd.Type / Plate / Thickness / Width(Ft) / Length(Ft) / ColorGrp**.
