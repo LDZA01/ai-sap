@@ -16,7 +16,7 @@ from app.info_record_reader import INFO_RECORD_FORMAT, REQUIRED_HEADERS as INFO_
 from app.info_record_flag_reader import INFO_RECORD_FLAG_FORMAT
 from app.info_record_flag_actions import FLAG_RESULT_HEADERS
 from app.min_max_stock_reader import MIN_MAX_STOCK_FORMAT, REQUIRED_HEADERS as STOCK_HEADERS
-from app.pricing_reader import PRICING_FORMAT, ZPD6_FORMAT, ZPL1_FORMAT, ZPL1_MFB_FORMAT, ZPL3_FORMAT, ZPL3_MFB_FORMAT, PRICING_SHEETS
+from app.pricing_reader import PRICING_FORMAT, ZPD6_FORMAT, ZPDI_FORMAT, ZPL1_FORMAT, ZPL1_MFB_FORMAT, ZPL3_FORMAT, ZPL3_MFB_FORMAT, PRICING_SHEETS
 from app.zpl3_pricing_reader import ZPL3_COLUMNS, MFB_COLUMNS
 
 
@@ -198,6 +198,25 @@ TEMPLATES[ZPL3_FORMAT] = InputTemplate(
         "Calculation Type": Column("C", "กรอก C หรือเว้นว่างเพื่อใช้ค่าเริ่มต้น SAP", required=False, purpose="update"),
         "valid from": TEMPLATES[ZPL1_FORMAT].columns["Valid From"],
         "valid to": TEMPLATES[ZPL1_FORMAT].columns["Valid To"],
+        **{name: column for name, column in TEMPLATES[ZPL1_FORMAT].columns.items() if column.kind == "output"},
+    },
+)
+
+
+TEMPLATES[ZPDI_FORMAT] = InputTemplate(
+    "ZPDI – Price Grp / Cust.Group / Prd.Type / Prd.Cat / Emission / Color.Grp",
+    "Template_ZPDI.xlsx",
+    "ชีต ZPDI · หัวคอลัมน์แถว 10 ข้อมูลเริ่มแถว 11 · Amount 30 = ส่วนลด 30% · SAP แสดงเครื่องหมายลบอัตโนมัติ",
+    {
+        "Price_G": Column("33", "รหัส Price Group; เก็บเป็น Text เพื่อรักษาเลขศูนย์นำหน้า"),
+        "Cust_G": Column("PO", "รหัส Customer Group สำหรับ SAP"),
+        "Pro_Type": Column("MFMDF", "รหัส Product Type สำหรับ SAP"),
+        "Pro_Cat": Column("N", "รหัส Product Category สำหรับ SAP"),
+        "Emission": Column("A", "รหัส Emission สำหรับ SAP"),
+        "Color_G": Column("2001", "รหัส Color Group; เก็บเป็น Text"),
+        "Amount": Column(30, "ขนาดส่วนลดตั้งแต่ 0; 30 = 30% ไม่ต้องใส่เครื่องหมายลบหรือใช้รูปแบบเปอร์เซ็นต์ใน Excel", "number", purpose="update"),
+        "Valid_From": TEMPLATES[ZPL1_FORMAT].columns["Valid From"],
+        "Valid_To": TEMPLATES[ZPL1_FORMAT].columns["Valid To"],
         **{name: column for name, column in TEMPLATES[ZPL1_FORMAT].columns.items() if column.kind == "output"},
     },
 )
@@ -401,11 +420,12 @@ def build_template(format_name: str) -> bytes:
                         cell.alignment = Alignment(vertical="top", wrap_text=True)
                         cell.fill = PatternFill("solid", fgColor="D9D9D9" if cell.column < 3 else "FFFFFF")
                     guide.row_dimensions[row[0].row].height = 32
-        elif format_name in {ZPL1_FORMAT, ZPL1_MFB_FORMAT}:
+        elif format_name in {ZPL1_FORMAT, ZPL1_MFB_FORMAT, ZPDI_FORMAT}:
             data.insert_rows(1, 9)
             data.title = PRICING_SHEETS[format_name]
             data.freeze_panes = "A11"
-            for row_number, label, value in ((2, "Tcode", "/nVK11"), (3, "Condition Type", "ZPL1")):
+            condition = "ZPDI" if format_name == ZPDI_FORMAT else "ZPL1"
+            for row_number, label, value in ((2, "Tcode", "/nVK11"), (3, "Condition Type", condition)):
                 data.cell(row_number, 1, label)
                 data.cell(row_number, 2, value)
                 for cell in data[row_number][:2]:
@@ -413,6 +433,8 @@ def build_template(format_name: str) -> bytes:
                     cell.number_format = "@"
                     cell.fill = PatternFill("solid", fgColor="D9D9D9" if cell.column == 1 else "FFFFFF")
             guide["B2"] = "ชีต ZPL1: คง /nVK11 ที่ B2 และ ZPL1 ที่ B3; หัวคอลัมน์แถว 10 ข้อมูลเริ่มแถว 11"
+            if format_name == ZPDI_FORMAT:
+                guide["B2"] = "ชีต ZPDI: คง /nVK11 ที่ B2 และ ZPDI ที่ B3; หัวคอลัมน์แถว 10 ข้อมูลเริ่มแถว 11"
             guide["B5"] = "รับ .xlsx และ .xlsm เฉพาะข้อมูล; ไม่รัน Macro และดาวน์โหลดผลเป็น .xlsx"
         elif format_name in PRICING_SHEETS:
             data.insert_rows(1, 2)

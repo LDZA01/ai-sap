@@ -256,6 +256,42 @@ halts the task and pauses the queue. Login failures and failures persisting resu
 also stop processing. ME12/MM02/BOM error policies are unchanged.
 Results use `_me15_result.xlsx`.
 
+### Sales Pricing — ZPDI Price Group / Customer Group (VK11)
+
+Select **ZPDI – Price Grp / Cust.Group / Prd.Type / Prd.Cat / Emission / Color.Grp**.
+The runner selects the exact SAP radio label
+`Price Grp/Cust.Group/Prd.Type/Prd.Cat/Emission/Color.Grp`, independent of position.
+No Customer/Reference header, price-basis inputs or Material is used.
+
+Use the **ZPDI** sheet only. B2 is `/nVK11`, B3 is `ZPDI`; row 10 contains headers,
+and details start at row 11. Required columns: `Price_G`, `Cust_G`, `Pro_Type`,
+`Pro_Cat`, `Emission`, `Color_G`, `Amount`, `Valid_From`, `Valid_To`.
+All six key fields are required; codes preserve leading zeros. Amount is a finite
+discount magnitude >= 0: **30 means a 30% discount**, not THB and not Excel's
+percentage formatting. Do not enter a minus sign. QAS applies the discount sign
+automatically (`30.000-`), unit `%` and Calculation Type `A`. The runner follows
+the supplied macro and does not force currency, price basis or Calculation Type.
+After Enter it verifies the negative discount, `%` and `A` before Save; mismatches
+stop the unsaved batch. Formulas/errors are rejected; use Paste Values.
+
+Download Template includes the Data and guidance sheets. Blank rows are skipped;
+invalid/partial rows are reported. The complete six-field key plus dates is
+checked after SAP sorting and paging. Overlapping input periods are rejected.
+Repeated keys with separate periods must also use separate tasks: QAS locks a
+key already being processed within a batch. Shared final Save, recognised overlap
+replacement, Stop and review/reupload policies apply. Result files are
+`zpdi_result.xlsx` and task details display Pricing Key. Existing format mappings
+and fingerprints remain compatible.
+
+Verification covers template/API, invalid cells, six-key/date corruption,
+leading-zero codes, real-workbook roundtrip, 60-row simulated sorting/paging,
+Stop/error/Save guards and amount/sign/unit/Calculation Type mismatch checks.
+An isolated QAS session entered and read back all 20 original rows and 30 reversed
+unique combinations over multiple pages (15 visible rows). Stop, oversized Price
+Group and repeated-key locking were also checked. Save was prohibited; unsaved
+data was discarded, the test session closed and the original file hash unchanged.
+The live Save/overlap path is covered by simulated SAP tests, not actual writes.
+
 ### Sales Pricing — ZPL1 Product / Category keys (VK11)
 
 Select **ZPL1 – Prd.Type / Prd.Cat / Emission / Thickness / W.(FT) / L.(FT) / Col.Grp**.

@@ -5,7 +5,7 @@ import time
 from collections import Counter
 from decimal import Decimal, InvalidOperation
 
-from app.pricing_reader import PricingItem, PRICING_FORMAT, ZPD6_FORMAT, ZPL1_MFB_FORMAT, ZPL3_FORMAT, ZPL3_MFB_FORMAT, MFB_KEYS, MFB_FORMATS, HPL_FORMATS, ZPL1_KEYS, PRICING_FORMATS
+from app.pricing_reader import PricingItem, PRICING_FORMAT, ZPD6_FORMAT, ZPDI_FORMAT, ZPDI_KEYS, ZPL1_MFB_FORMAT, ZPL3_FORMAT, ZPL3_MFB_FORMAT, MFB_KEYS, COMPOSITE_FORMATS, HPL_FORMATS, ZPL1_KEYS, PRICING_FORMATS
 from app.sap_gui import SapGuiClient, SapMessage
 
 TABLE_ID = "wnd[0]/usr/tblSAPMV13ATCTRL_FAST_ENTRY"
@@ -75,6 +75,18 @@ ZPL1_MFB_VALUE_IDS = {
     "valid_from": "ctxtRV13A-DATAB[16,{row}]",
     "valid_to": "ctxtRV13A-DATBI[17,{row}]",
 }
+ZPDI_KEY_COMBINATION = "Price Grp/Cust.Group/Prd.Type/Prd.Cat/Emission/Color.Grp"
+ZPDI_VALUE_IDS = {
+    "price_group": "ctxtKOMG-KONDA[0,{row}]",
+    "customer_group": "ctxtKOMG-KDGRP[1,{row}]",
+    "product_type": "ctxtKOMG-ZZPRODTYPE[2,{row}]",
+    "product_category": "ctxtKOMG-ZZPRODCAT[3,{row}]",
+    "emission": "ctxtKOMG-ZZEMISSION[4,{row}]",
+    "color_group": "ctxtKOMG-ZZCOLORGRP[5,{row}]",
+    "amount": "txtKONP-KBETR[9,{row}]",
+    "valid_from": "ctxtRV13A-DATAB[15,{row}]",
+    "valid_to": "ctxtRV13A-DATBI[16,{row}]",
+}
 
 
 class PricingRowError(RuntimeError):
@@ -124,9 +136,14 @@ class Vk11PricingRunner:
             self.key_fields = MFB_KEYS[:-1]
             self.value_ids = ZPL1_MFB_VALUE_IDS
             self.key_combination = ZPL1_MFB_KEY_COMBINATION
+        if format_name == ZPDI_FORMAT:
+            self.identity = "price_group"
+            self.key_fields = ZPDI_KEYS
+            self.value_ids = ZPDI_VALUE_IDS
+            self.key_combination = ZPDI_KEY_COMBINATION
 
     def _headers(self, item):
-        if self.format_name in HPL_FORMATS or self.format_name == ZPL1_MFB_FORMAT:
+        if self.format_name in HPL_FORMATS or self.format_name in {ZPL1_MFB_FORMAT, ZPDI_FORMAT}:
             return []
         fields = [(CUSTOMER_ID, item.customer)]
         if self.format_name in {PRICING_FORMAT, ZPL3_MFB_FORMAT}:
@@ -262,7 +279,7 @@ class Vk11PricingRunner:
         self._verify_materials(items, len(items), scan_all=complete)
 
     def _item_key(self, item):
-        if self.format_name in HPL_FORMATS or self.format_name in MFB_FORMATS:
+        if self.format_name in COMPOSITE_FORMATS:
             return (*self._hpl_key([getattr(item, name) for name in self.key_fields]), item.valid_from, item.valid_to)
         return self._identity_key(getattr(item, self.identity)), item.valid_from, item.valid_to
 
@@ -285,7 +302,7 @@ class Vk11PricingRunner:
         session = self.sap.session
         values = [session.findById(TABLE_ID + "/" + self.value_ids[name].format(row=visible)).Text.strip()
                   for name in (*self.key_fields, "valid_from", "valid_to")]
-        if self.format_name in HPL_FORMATS or self.format_name in MFB_FORMATS:
+        if self.format_name in COMPOSITE_FORMATS:
             size = len(self.key_fields)
             return (*self._hpl_key(values[:size]), *values[size:])
         return self._identity_key(values[0]), values[1], values[2]
@@ -324,6 +341,7 @@ class Vk11PricingRunner:
         # Compare counts, not Excel positions. Before Save, verify every entered row.
         session = self.sap.session
         expected = Counter(self._item_key(item) for item in items[:entered])
+        expected_items = {self._item_key(item): item for item in items[:entered]} if self.format_name == ZPDI_FORMAT else {}
         actual = Counter()
         table = session.findById(TABLE_ID)
         first, visible = int(table.VerticalScrollbar.Position), int(table.VisibleRowCount)
@@ -340,7 +358,11 @@ class Vk11PricingRunner:
                 raise PricingRowError(f"Cannot verify VK11 table row {cursor + 1}; nothing saved")
             stop = min(first + visible, int(table.RowCount), end)
             for absolute in range(cursor, stop):
-                actual[self._row_key(absolute - first)] += 1
+                visible_row = absolute - first
+                key = self._row_key(visible_row)
+                actual[key] += 1
+                if key in expected_items:
+                    self._verify_zpdi_percentage(expected_items[key], visible_row)
             cursor = stop
         unexpected = actual - expected
         missing = expected - actual if scan_all else Counter()
@@ -351,6 +373,24 @@ class Vk11PricingRunner:
                                   f"missing={dict(missing)}, unexpected={dict(unexpected)}; nothing saved")
         self.log.info("VK11 stage=verify_materials entered=%s scanned=%s complete=%s",
                       entered, sum(actual.values()), scan_all)
+
+    def _verify_zpdi_percentage(self, item, visible):
+        session = self.sap.session
+        text = self._value_field("amount", visible).Text.strip().replace(",", "")
+        if text.endswith("-"):
+            text = "-" + text[:-1]
+        try:
+            amount = Decimal(text)
+        except InvalidOperation:
+            raise PricingRowError(f"Cannot verify ZPDI discount: {text!r}; nothing saved") from None
+        path = TABLE_ID + f"/ctxtKONP-KONWA[10,{visible}]"
+        unit = session.findById(path, False)
+        if unit is None:
+            unit = session.findById(path.replace("ctxtKONP", "txtKONP"), False)
+        calculation = session.findById(TABLE_ID + f"/ctxtRV13A-KRECH[13,{visible}]")
+        if (not amount.is_finite() or amount != -Decimal(item.amount) or unit is None
+                or unit.Text.strip() != "%" or calculation.Text.strip() != "A"):
+            raise PricingRowError(f"Excel row {item.row_number}: ZPDI discount percentage differs from input or SAP calculation type; nothing saved")
 
     def _visible_row(self, absolute):
         session = self.sap.session
@@ -445,7 +485,7 @@ class Vk11PricingRunner:
                 if not field.Changeable:
                     raise PricingRowError(f"Excel row {entry.row_number}: VK11 input is not editable: {name}")
                 value = getattr(entry, name)
-                maximum = getattr(field, "MaxLength", None) if self.format_name in HPL_FORMATS or self.format_name in MFB_FORMATS or self.format_name == ZPD6_FORMAT else None
+                maximum = getattr(field, "MaxLength", None) if self.format_name in COMPOSITE_FORMATS or self.format_name == ZPD6_FORMAT else None
                 if maximum and len(value) > int(maximum):
                     raise PricingRowError(f"Excel row {entry.row_number}: {name} exceeds SAP field length {maximum}; nothing saved")
                 field.Text = value
