@@ -9,6 +9,7 @@
   formats.zp02 = 'ZP02 – Customer / Your Reference / Material · VK11';
   formats.zpd6 = 'ZPD6 – Customer / Your Reference · VK11';
   formats.zpl1 = 'ZPL1 – HPL-Prd.Type / Plate / Thickness / Width(Ft) / Length(Ft) / ColorGrp · VK11';
+  formats.zpl3 = 'ZPL3 – HPL-Prd.Type / Plate / Thickness / Width(Ft) / Length(Ft) / ColorGrp · VK11';
   const kinds = ['mm02', 'bom', 'pricing'];
   const tabHashes = {mm02: '#updates', bom: '#bom', pricing: '#pricing'};
   const cards = Object.fromEntries(kinds.map(kind => [kind, new Map()]));
@@ -195,12 +196,15 @@
         const selected = form.elements.format_name.selectedOptions[0];
         const zpd6 = selected.value === 'zpd6';
         const zpl1 = selected.value === 'zpl1';
-        const pricingFormat = zpl1 ? 'zpl1' : zpd6 ? 'zpd6' : 'zp02';
+        const zpl3 = selected.value === 'zpl3';
+        const pricingFormat = zpl3 ? 'zpl3' : zpl1 ? 'zpl1' : zpd6 ? 'zpd6' : 'zp02';
         document.getElementById('pricing-file-label').textContent = pricingFormat.toUpperCase() + ' Excel';
         const template = document.getElementById('pricing-template-download');
         template.href = '/api/templates/' + pricingFormat;
         template.textContent = '↓ ดาวน์โหลด Template · ' + pricingFormat.toUpperCase();
-        document.getElementById('pricing-layout-guide').textContent = zpl1
+        document.getElementById('pricing-layout-guide').textContent = zpl3
+          ? 'ชีต adjust HPL · ข้อมูล F:X เริ่มแถว 4 · ไม่ใช้ Customer/Ref · THB / 1 PC · ถ้าใช้สูตร ให้คำนวณใหม่และ Save ก่อนอัปโหลด'
+          : zpl1
           ? 'ชีต ZPL1 · คีย์ HPL 6 ช่อง · ราคา 1 PC · ข้อมูลเริ่มแถว 11'
           : zpd6
           ? 'ชีต ZPD6 - Cust - Ref · Customer ที่ B1 · Reference แต่ละแถว · amount เช่น 5 = 5% · ข้อมูลเริ่มแถว 4'
@@ -444,7 +448,7 @@
     element.classList.toggle('has-errors', task.state === 'completed' && task.error > 0);
     element.querySelector('.task-number').textContent = 'Task #' + task.seq;
     element.querySelector('.task-type').textContent = formats[task.format_name];
-    const identifierLabel = task.format_name === 'info_record_flag' ? 'Info Rec.' : task.format_name === 'zpl1' ? 'HPL Key' : task.format_name === 'zpd6' ? 'Reference' : 'Material';
+    const identifierLabel = task.format_name === 'info_record_flag' ? 'Info Rec.' : ['zpl1', 'zpl3'].includes(task.format_name) ? 'HPL Key' : task.format_name === 'zpd6' ? 'Reference' : 'Material';
     element.querySelector('.row-identifier-heading').textContent = identifierLabel;
     element.querySelector('.row-columns').textContent = 'Row · ' + identifierLabel + ' · Status';
     const flagSummary = element.querySelector('.task-flag-actions');

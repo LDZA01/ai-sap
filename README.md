@@ -256,6 +256,45 @@ halts the task and pauses the queue. Login failures and failures persisting resu
 also stop processing. ME12/MM02/BOM error policies are unchanged.
 Results use `_me15_result.xlsx`.
 
+### Sales Pricing — ZPL3 HPL keys (VK11)
+
+Select **ZPL3 – HPL-Prd.Type / Plate / Thickness / Width(Ft) / Length(Ft) / ColorGrp**.
+This uses the exact HPL key combination, without Customer/Your Reference.
+The input sheet is **`adjust HPL` only**: headers on row 3, SAP input in F:X
+starting at row 4. A:D is a helper area; Customer/Ref in F1:G2 are not used.
+
+Inputs are Product Type (F), Plate (H), Thickness (I), Width (J), Length (K),
+Color Group (L), Amount (Q), Valid From (W), Valid To (X). Codes preserve leading
+zeros. R/S/T accept THB / 1 / PC or blanks (the same defaults as the macro).
+Calculation Type in U accepts C or blank. This combination has no PF Grade or
+Special key: G must be 0/blank and P must be blank; other values are rejected.
+The download template uses the same positions, accepts SAP codes directly and
+does not require lookup/helper sheets.
+
+For the original formula-based workbook, recalculate and save in Excel before
+uploading. The reader uses saved formula results on `adjust HPL`; it never runs
+macros or evaluates lookup sheets. Missing formula results or Excel errors are
+rejected. Cached results can be stale if the workbook was not recalculated.
+Results export the consumed formula cells as values in `zpl3_result.xlsx` so
+reupload does not depend on formula caches. The original workbook is not edited.
+
+ZPL3 shares the HPL fields, paging, six-key/date verification and final single
+Save with ZPL1. Validity overlaps within the file are rejected per complete HPL
+key. Stop, recognised overlap replacement, reupload and review handling follow
+the existing pricing process.
+
+Verification: `tests/test_zpl3_pricing.py` covers the template/API, cached formulas,
+invalid inputs, six-field/date corruption, sorting/paging, Stop, warnings, uncertain
+Save, result reupload and ZPL1 compatibility. The local original XLSM round trip
+test runs only when that user file exists; otherwise it is skipped. The complete
+suite passed 101 tests with the original input available. In an isolated QAS
+session, all 60 original rows and the same 60 rows in reverse input order were
+filled and read back, including prices, dates and units. Single-row/default,
+Stop-during-entry and oversized-key cases were also checked. Save was blocked;
+unsaved inputs were discarded, the test session closed and the source hash
+remained unchanged. Live Save/overlap confirmation was not performed; that path
+is covered with simulated SAP in the automated suite.
+
 ### Sales Pricing — ZPL1 HPL Price List (VK11)
 
 Select **ZPL1 – HPL-Prd.Type / Plate / Thickness / Width(Ft) / Length(Ft) / ColorGrp** and download its template, or upload the original
