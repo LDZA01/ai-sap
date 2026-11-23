@@ -230,13 +230,16 @@ class TaskStoreTests(unittest.TestCase):
             self.assertEqual(len(store.snapshot("mm02", page["next_cursor"])["tasks"]), 5)
 
 
-async def asgi_request(app, method, path, body=b"", content_type="application/json"):
+async def asgi_request(app, method, path, body=b"", content_type="application/json", *,
+                       client_host="127.0.0.1", server_host="test", port=80, origin=None):
     pathname, _, query = path.partition("?")
     scope = {"type": "http", "asgi": {"version": "3.0", "spec_version": "2.4"},
              "method": method, "path": pathname, "raw_path": pathname.encode(),
              "root_path": "", "query_string": query.encode(), "scheme": "http",
              "headers": [(b"content-type", content_type.encode()), (b"content-length", str(len(body)).encode())],
-             "client": ("127.0.0.1", 1234), "server": ("test", 80)}
+             "client": (client_host, 1234), "server": (server_host, port)}
+    if origin:
+        scope['headers'].append((b'origin', origin.encode()))
     sent = []
     received = False
 
@@ -256,8 +259,10 @@ async def asgi_request(app, method, path, body=b"", content_type="application/js
     return status, payload
 
 
-def workbook_bytes(rows):
+def workbook_bytes(rows, *, title=None):
     book = Workbook()
+    if title:
+        book.active.title = title
     for row in rows:
         book.active.append(row)
     output = io.BytesIO()

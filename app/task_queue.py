@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from hashlib import sha256
 import logging
 import os
 import re
@@ -79,6 +80,7 @@ class TaskQueue:
         try:
             self.tasks_dir.mkdir(parents=True, exist_ok=True)
             self.store.initialize()
+            self.store.recover_miro_deliveries()
             for task_id in self.store.recover():
                 directory = self.task_dir(task_id)
                 outputs = list((directory / "outputs").glob("*.xlsx"))
@@ -122,6 +124,19 @@ class TaskQueue:
         self.changed()
         self._wake.set()
         return task
+
+    def enqueue_miro(self, task_id, request_key, intent, total):
+        task = self.store.create_miro_task(task_id, request_key, intent, total)
+        self.changed()
+        self._wake.set()
+        return task
+
+    def retry_miro_delivery(self, task_id):
+        if not self.store.retry_miro_delivery(task_id):
+            return False
+        self.changed()
+        self._wake.set()
+        return True
 
     def stop(self, task_id):
         task = self.store.request_stop(task_id)
@@ -171,6 +186,10 @@ class TaskQueue:
             # A queued task cancelled during dispatch should never connect to SAP.
             if stop.is_set():
                 return RunResult(directory / "missing.xlsx", directory / "missing.log", 0, 0, 0, False, stopped=True)
+            if task['kind'] == 'miro':
+                from app.miro.job import run_miro_job
+
+                return run_miro_job(self.store, task, directory, stop, progress)
             if task["kind"] == "pricing":
                 return run_pricing_process(
                     directory / "config.xlsx", directory / "source.xlsx", directory,
@@ -218,6 +237,10 @@ class TaskQueue:
     def _work(self):
         while not self._shutdown.is_set():
             try:
+                delivery = self.store.claim_miro_delivery()
+                if delivery is not None:
+                    self._deliver_miro(delivery)
+                    continue
                 task = self.store.claim_next()
                 if task is None:
                     self._wake.wait(1)
@@ -252,11 +275,18 @@ class TaskQueue:
                 result = replace(result, halted=True, halt_reason=f"บันทึกสถานะงานไม่สำเร็จ: {self._progress_error}")
             state = "failed" if result.halted else "stopped" if result.stopped else "completed"
             message = result.halt_reason if result.halted else "หยุดแล้ว ผลที่ทำเสร็จยังดาวน์โหลดได้" if result.stopped else "เสร็จแล้ว มีข้อผิดพลาดบางรายการ" if result.error_count else "เสร็จแล้ว"
-            if result.halted:
+            miro_delivery = None
+            if task['kind'] == 'miro' and getattr(result, 'digest', ''):
+                miro_delivery = result.digest, state == 'completed' and result.notify
+                if result.message and not result.halted:
+                    message += ' · ' + result.message
+            if result.halted and getattr(result, 'pause_queue', True):
                 self.store.pause(True, result.halt_reason or "SAP ไม่พร้อม กรุณาตรวจสอบก่อนเริ่มคิว")
             self.store.finish(task["id"], state, message,
                               self._artifact_name(result.output_path, directory),
-                              self._artifact_name(result.log_path, directory), result)
+                              self._artifact_name(result.log_path, directory), result, miro_delivery=miro_delivery)
+            if miro_delivery is not None and state == 'completed' and result.remove_source and not stop.is_set():
+                self._remove_miro_input(task['id'], result.remove_source)
         except Exception as exc:
             # Preserve any partial output. Never replay an uncertain SAP save automatically.
             outputs = list((directory / "outputs").glob("*.xlsx"))
@@ -268,3 +298,41 @@ class TaskQueue:
             logging.getLogger(__name__).exception("Task %s failed", task["id"])
         finally:
             self.changed()
+
+    def _remove_miro_input(self, task_id, remove_source):
+        try:
+            remove_source()
+        except Exception as exc:
+            message = 'เก็บไฟล์ต้นทางไว้ เพราะไฟล์เปลี่ยนหรือ Windows ไม่อนุญาตให้ลบ'
+            logging.getLogger(__name__).warning('MIRO source was retained for %s (%s)', task_id, type(exc).__name__)
+        else:
+            message = 'ลบ STOInvoice.xlsx ต้นทางแล้ว'
+        try:
+            self.store.set_miro_cleanup_message(task_id, message)
+        except Exception:
+            logging.getLogger(__name__).exception('Could not record MIRO source cleanup for %s', task_id)
+
+    def _deliver_miro(self, delivery):
+        from app.miro.delivery import send_result
+
+        task_id = delivery['task_id']
+        directory = self.task_dir(task_id)
+        try:
+            task = self.store.get(task_id)
+            name = task['output_name'] if task else None
+            if not name or self._artifact_name(directory / name, directory) is None:
+                status, detail = 'failed', 'DELIVERY_INPUT_UNAVAILABLE'
+            elif sha256((directory / name).read_bytes()).hexdigest() != delivery['result_sha256']:
+                status, detail = 'failed', 'WORKBOOK_CHANGED'
+            elif not delivery['protected_webhook']:
+                status, detail = 'ready', None
+            else:
+                intent = delivery['intent']
+                status, detail = send_result({**delivery, 'request_id': task_id,
+                                              'result_web_origin': intent['web_origin'],
+                                              'post_requested': intent['options']['mode'] == 'miro_post'})
+        except Exception as exc:
+            status, detail = 'unconfirmed', 'TEAMS_SUBMISSION_UNCONFIRMED'
+            logging.getLogger(__name__).warning('MIRO Teams delivery for %s (%s)', task_id, type(exc).__name__)
+        self.store.finish_miro_delivery(task_id, status, detail)
+        self.changed()

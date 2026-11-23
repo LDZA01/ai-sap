@@ -656,7 +656,7 @@ class PricingMigrationTests(unittest.TestCase):
         with self.store.connection() as connection:
             schema = connection.execute("SELECT sql FROM sqlite_master WHERE name='tasks'").fetchone()[0]
             connection.execute("DROP TABLE tasks")
-            connection.execute(schema.replace("'mm02','bom','pricing'", "'mm02','bom'"))
+            connection.execute(schema.replace("'mm02','bom','pricing','miro'", "'mm02','bom'"))
             connection.execute("PRAGMA user_version=3")
         self.store.create("a" * 32, "mm02", "info_record_flag", "old.xlsx", 5, 5,
                           flag_complete="off", flag_purchasing_org="keep")
@@ -681,7 +681,7 @@ class PricingMigrationTests(unittest.TestCase):
         task = self.store.create("b" * 32, "pricing", "zp02", "new.xlsm", None, 3)
         self.assertEqual(task["kind"], "pricing")
         with self.store.connection() as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 4)
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 5)
             self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
         self.store.progress("b" * 32, {"type": "progress", "row": 4, "material": "M", "status": "Success", "success": 1})
         self.store.request_stop("b" * 32)

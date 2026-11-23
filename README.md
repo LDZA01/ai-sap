@@ -455,6 +455,29 @@ error, failed reset, pending dialog after Save or missing save confirmation halt
 and pauses the queue. Stop requests finish the current Material before stopping, preserving
 partial results. SQLite schema, existing readers/runners and dependencies are unchanged.
 
+### Incoming Invoice (MIRO)
+
+Open SAP Task Console on the Windows Worker at `http://127.0.0.1:<port>/#miro`.
+In **MIRO Config**, save the Input and Destination folders, the Teams Workflows
+Webhook, and the SAP Profiles. A stored SAP password belongs to the Windows
+account running the Worker. Keep the OneDrive Input folder available on that PC.
+
+Select the profile, **Simulate** or **Post**, and the invoice limit, then add the
+task to the shared queue. A queued task uses the input version it saw on submit.
+Each run keeps its own `snapshot.xlsx` and `STOInvoice.xlsx` in the Destination
+folder. A completed Post removes the matching input after saving the selected
+outcomes and closing its SAP session. Simulate retains the input. The task card
+and Teams use the same download link. Set `SAP_CONSOLE_PUBLIC_ORIGIN` to the
+deployed HTTPS console URL when Teams recipients open this link on other devices.
+
+Before switching live MIRO work from the standalone Test console, stop that
+Worker and import its posting history into the new console while its queue is
+stopped. The import retains both confirmed and uncertain Post attempts:
+
+```powershell
+python -m app.miro 'D:\ChatGPT\RPA\SAP\.local-qas-open\data\tasks.sqlite3'
+```
+
 ### Storage
 
 `data/tasks.sqlite3` stores indexed task metadata and **all row outcomes until the task is
@@ -463,8 +486,9 @@ than creating duplicates. Excel workbooks and raw logs are stored separately und
 `data/tasks/<task_id>/`; they are not copied into SQLite. Full results remain in the output
 Excel file. Cards load history in pages and row details on demand, up to 200 records per
 page. Row navigation uses indexed row-number cursors; this page size does not limit storage.
-Existing databases are used without a migration. Older outcomes already pruned by the
-previous version remain available only in the output Excel files.
+Existing databases are upgraded in place to include MIRO, preserving queue order,
+existing task IDs, and row history. Older outcomes already pruned by a previous
+version remain available in the output Excel files.
 
 SQLite uses WAL, short transactions, foreign keys, incremental vacuum and a WAL checkpoint
 threshold. Deleting a finished task removes only that task's directory and database records,

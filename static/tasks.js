@@ -9,8 +9,11 @@
   formats.zp02 = 'ZP02 – Customer / Your Reference / Material · VK11';
   formats.zpd6 = 'ZPD6 – Customer / Your Reference · VK11';
   formats.zpl1 = 'ZPL1 – HPL-Prd.Type / Plate / Thickness / Width(Ft) / Length(Ft) / ColorGrp · VK11';
-  const kinds = ['mm02', 'bom', 'pricing'];
-  const tabHashes = {mm02: '#updates', bom: '#bom', pricing: '#pricing'};
+  formats.miro_simulate = 'MIRO · Simulate';
+  formats.miro_post = 'MIRO · Post';
+  const miroForm = document.getElementById('form-miro');
+  const kinds = miroForm ? ['mm02', 'bom', 'pricing', 'miro'] : ['mm02', 'bom', 'pricing'];
+  const tabHashes = {mm02: '#updates', bom: '#bom', pricing: '#pricing', miro: '#miro'};
   const cards = Object.fromEntries(kinds.map(kind => [kind, new Map()]));
   const historyCursor = Object.fromEntries(kinds.map(kind => [kind, null]));
   const historyLoaded = Object.fromEntries(kinds.map(kind => [kind, false]));
@@ -331,9 +334,126 @@
     });
   });
 
+  if (miroForm) {
+    const settingsForm = document.getElementById('miro-settings-form');
+    const profileForm = document.getElementById('miro-profile-form');
+    const addButton = miroForm.querySelector('.add-button');
+    const runProfile = miroForm.elements.profile_id;
+    const editProfile = profileForm.elements.id;
+    let profiles = [];
+    let sourceConfigured = false;
+    let submittingMiro = false;
+    let miroRequestKey = null;
+
+    const jsonOptions = (method, value) => ({method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(value)});
+    const setMiroButton = () => { addButton.disabled = submittingMiro || !sourceConfigured || !runProfile.value; };
+
+    function refreshMiroSettings(settings) {
+      settingsForm.elements.source_folder.value = settings.source_folder;
+      settingsForm.elements.destination_folder.value = settings.destination_folder;
+      settingsForm.elements.webhook_url.value = '';
+      settingsForm.elements.webhook_url.placeholder = settings.teams_configured ? 'บันทึกแล้ว · เว้นว่างเพื่อใช้ค่าเดิม' : 'วาง Webhook จาก Teams Workflows';
+      settingsForm.elements.clear_webhook.checked = false;
+      sourceConfigured = Boolean(settings.source_folder && settings.destination_folder);
+      document.getElementById('miro-source-display').textContent = sourceConfigured
+        ? settings.source_folder + '\\STOInvoice.xlsx' : 'บันทึกโฟลเดอร์ใน MIRO Config ก่อนเพิ่มเข้าคิว';
+      setMiroButton();
+    }
+
+    function loadMiroProfile() {
+      const profile = profiles.find(item => item.id === editProfile.value);
+      for (const name of ['display_name', 'sap_logon_path', 'connection_name', 'environment', 'client', 'username', 'language', 'credential_mode']) {
+        profileForm.elements[name].value = profile?.[name] ?? ({environment: 'PRD', client: '240', language: 'EN', credential_mode: 'windows_credential_manager'}[name] || '');
+      }
+      profileForm.elements.password.value = '';
+      profileForm.elements.password.disabled = profileForm.elements.credential_mode.value === 'prompt_each_run';
+    }
+
+    function refreshMiroProfiles(items, selected) {
+      profiles = items;
+      const current = runProfile.value;
+      runProfile.replaceChildren(new Option('เลือก SAP Profile', ''));
+      editProfile.replaceChildren(new Option('เพิ่ม SAP Profile ใหม่', ''));
+      for (const item of profiles) {
+        const label = `${item.display_name} · ${item.environment}/${item.client}`;
+        runProfile.add(new Option(label, item.id));
+        editProfile.add(new Option(label, item.id));
+      }
+      runProfile.value = selected || current || '';
+      editProfile.value = selected || '';
+      loadMiroProfile();
+      setMiroButton();
+    }
+
+    editProfile.addEventListener('change', loadMiroProfile);
+    profileForm.elements.credential_mode.addEventListener('change', () => {
+      profileForm.elements.password.disabled = profileForm.elements.credential_mode.value === 'prompt_each_run';
+    });
+    miroForm.addEventListener('input', () => { miroRequestKey = null; setMiroButton(); });
+
+    settingsForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      const button = event.submitter;
+      button.disabled = true;
+      const data = Object.fromEntries(new FormData(settingsForm));
+      data.clear_webhook = settingsForm.elements.clear_webhook.checked;
+      try {
+        refreshMiroSettings(await api('/api/miro/config', jsonOptions('PUT', data)));
+        notice(settingsForm, 'บันทึก MIRO Config แล้ว');
+      } catch (error) { notice(settingsForm, error.message, true); }
+      finally { button.disabled = false; }
+    });
+
+    profileForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      const button = event.submitter;
+      button.disabled = true;
+      const data = Object.fromEntries(new FormData(profileForm));
+      try {
+        const profile = await api('/api/miro/profile', jsonOptions('PUT', data));
+        refreshMiroProfiles([...profiles.filter(item => item.id !== profile.id), profile], profile.id);
+        miroRequestKey = null;
+        notice(profileForm, 'บันทึก SAP Profile แล้ว');
+      } catch (error) {
+        profileForm.elements.password.value = '';
+        notice(profileForm, error.message, true);
+      } finally { button.disabled = false; }
+    });
+
+    miroForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (submittingMiro || addButton.disabled || !miroForm.reportValidity()) return;
+      const data = Object.fromEntries(new FormData(miroForm));
+      data.row_limit = Number(data.row_limit);
+      if (data.mode === 'miro_post') {
+        const label = runProfile.selectedOptions[0].textContent;
+        if (!window.confirm(`เพิ่มงาน Post เอกสารจริงใน ${label} สูงสุด ${data.row_limit} ใบหรือไม่?\n\nเมื่อบันทึกผลครบตามจำนวนที่เลือก โปรแกรมจะลบ STOInvoice.xlsx จาก Source Folder และเก็บสำเนาทั้งไฟล์ไว้ใน Destination Folder`)) return;
+        data.post_confirmed = true;
+      }
+      miroRequestKey ||= crypto.randomUUID().replaceAll('-', '');
+      data.request_key = miroRequestKey;
+      submittingMiro = true;
+      setMiroButton();
+      try {
+        const body = await api('/api/tasks/miro', jsonOptions('POST', data));
+        miroRequestKey = null;
+        upsertCard(body.task);
+        updateList('miro');
+        notice(miroForm, 'เพิ่ม MIRO Task #' + body.task.seq + ' เข้าคิวแล้ว');
+        await refresh();
+      } catch (error) { notice(miroForm, error.message, true); }
+      finally { submittingMiro = false; setMiroButton(); }
+    });
+
+    api('/api/miro/config').then(({settings, profiles}) => {
+      refreshMiroSettings(settings);
+      refreshMiroProfiles(profiles);
+    }).catch(error => notice(miroForm, error.message, true));
+  }
+
   function updateQueue(queue) {
     document.getElementById('queue-title').textContent = queue.paused ? 'พักคิวอยู่' : queue.running ? 'กำลังทำงาน · รออีก ' + queue.waiting + ' tasks' : queue.waiting ? 'กำลังเตรียมงานถัดไป · รอ ' + queue.waiting + ' tasks' : 'คิวพร้อมรับงาน';
-    document.getElementById('queue-subtitle').textContent = queue.paused ? (queue.running ? 'งานปัจจุบันทำต่อ งานถัดไปรอจนกดเริ่มคิว' : 'เพิ่ม task ได้ และกดเริ่มคิวเมื่อพร้อม') : 'MM02, ME12, ME15, VK11 และ BOM ใช้คิวเดียวกัน เรียงตามลำดับที่เพิ่ม';
+    document.getElementById('queue-subtitle').textContent = queue.paused ? (queue.running ? 'งานปัจจุบันทำต่อ งานถัดไปรอจนกดเริ่มคิว' : 'เพิ่ม task ได้ และกดเริ่มคิวเมื่อพร้อม') : 'ทุกโปรแกรมใช้คิวเดียวกัน เรียงตามลำดับที่เพิ่ม';
     document.getElementById('queue-pause').hidden = queue.paused;
     document.getElementById('queue-resume').hidden = !queue.paused;
     document.getElementById('queue-dot').classList.toggle('paused', queue.paused);
@@ -437,6 +557,15 @@
         } catch (error) { showError(error); button.disabled = false; }
       });
       element.querySelector('.delete-button').addEventListener('click', () => openDeleteDialog(record));
+      element.querySelector('.miro-retry-teams').addEventListener('click', async event => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        try {
+          await api('/api/miro/tasks/' + task.id + '/teams', {method: 'POST'});
+          await refresh();
+        } catch (error) { showError(error); }
+        finally { button.disabled = false; }
+      });
     }
     record.task = task;
     const element = record.element;
@@ -444,7 +573,7 @@
     element.classList.toggle('has-errors', task.state === 'completed' && task.error > 0);
     element.querySelector('.task-number').textContent = 'Task #' + task.seq;
     element.querySelector('.task-type').textContent = formats[task.format_name];
-    const identifierLabel = task.format_name === 'info_record_flag' ? 'Info Rec.' : task.format_name === 'zpl1' ? 'HPL Key' : task.format_name === 'zpd6' ? 'Reference' : 'Material';
+    const identifierLabel = task.kind === 'miro' ? 'Billing Document' : task.format_name === 'info_record_flag' ? 'Info Rec.' : task.format_name === 'zpl1' ? 'HPL Key' : task.format_name === 'zpd6' ? 'Reference' : 'Material';
     element.querySelector('.row-identifier-heading').textContent = identifierLabel;
     element.querySelector('.row-columns').textContent = 'Row · ' + identifierLabel + ' · Status';
     const flagSummary = element.querySelector('.task-flag-actions');
@@ -468,6 +597,15 @@
     const message = element.querySelector('.task-message');
     message.textContent = task.message || (task.state === 'queued' ? 'รอให้งานก่อนหน้าเสร็จ จะเริ่มให้อัตโนมัติเมื่อคิวพร้อม' : '');
     message.hidden = !message.textContent;
+    const teams = element.querySelector('.miro-teams-status');
+    teams.hidden = !task.teams_status;
+    if (!teams.hidden) {
+      teams.textContent = ({ready: 'พร้อมส่งลิงก์ผลเข้า Teams', pending: 'รอส่งเข้า Teams', sending: 'กำลังส่งเข้า Teams',
+        sent: 'Teams Workflow รับคำขอแล้ว', failed: 'ส่งเข้า Teams ไม่สำเร็จ',
+        unconfirmed: 'ตรวจแชตหรือประวัติ Workflow ก่อนส่งซ้ำ'}[task.teams_status] || '')
+        + (task.teams_status !== 'sent' && task.teams_detail ? ' · ' + task.teams_detail : '');
+    }
+    element.querySelector('.miro-retry-teams').hidden = !['ready', 'failed', 'unconfirmed'].includes(task.teams_status);
     for (const [selector, url] of [['.result-link', task.result_url], ['.log-link', task.log_url]]) {
       const link = element.querySelector(selector);
       link.hidden = !url;

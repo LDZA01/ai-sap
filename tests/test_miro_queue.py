@@ -1,0 +1,200 @@
+"""Shared-queue integration tests with real workbooks and mocked SAP/Teams."""
+
+import asyncio
+from contextlib import closing
+from datetime import date
+from decimal import Decimal
+from io import BytesIO
+import json
+from pathlib import Path
+import sqlite3
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import MagicMock, Mock, patch
+from uuid import uuid4
+
+from app.main import create_app
+from app.models import SapConfig
+from app.task_queue import TaskQueue
+from app.task_store import TaskStore
+from app.miro.flow import DevMiroOutcome
+from app.miro.posting import MiroPostUnconfirmed
+from app.miro.workbook import HEADERS, parse_workbook
+from test_task_queue import asgi_request, fake_result, make_task, wait_for, workbook_bytes
+
+
+ORIGIN = 'http://127.0.0.1:7001'
+PROFILE = {'display_name': 'PRD test', 'sap_logon_path': 'unused', 'connection_name': 'PRD', 'environment': 'PRD',
+           'client': '240', 'username': 'TEST', 'language': 'EN', 'credential_mode': 'prompt_each_run'}
+
+
+@unittest.skipUnless(sys.platform == 'win32', 'MIRO uses Windows handles and Credential Manager')
+class MiroQueueTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.source, self.destination = self.root / 'input', self.root / 'results'
+        self.source.mkdir()
+        self.destination.mkdir()
+        self.workbook = self.source / 'STOInvoice.xlsx'
+        self.original = workbook_bytes([HEADERS] + [
+            [f'INVOICE-{i}', 'F2', '3030', '40', date(2026, 11, 23), 2026, 100, 7, 107, '3030',
+             date(2026, 12, 23), f'DELIVERY-{i}', None, None, None, None] for i in range(1, 6)
+        ], title='Sheet1')
+        self.workbook.write_bytes(self.original)
+        self.events = []
+
+        def execute(task, directory, stop, progress):
+            self.events.append(task['kind'])
+            if task['kind'] == 'miro':
+                return self.queue._execute_sap(task, directory, stop, progress)
+            return fake_result(task, directory)
+
+        self.queue = TaskQueue(self.root, execute=execute)
+        self.queue.start()
+        self.addCleanup(self.queue.close)
+        self.queue.pause(True)
+        self.app = create_app(self.root, self.queue)
+        self.profile = self.queue.store.save_miro_profile(uuid4().hex, PROFILE)
+        self.queue.store.save_miro_settings(str(self.source), str(self.destination))
+
+    def request(self, method, path, value=None, *, remote=False, origin=ORIGIN):
+        return asyncio.run(asgi_request(self.app, method, path, json.dumps(value).encode() if value else b'',
+                                        client_host='192.0.2.2' if remote else '127.0.0.1',
+                                        server_host='127.0.0.1', port=7001, origin=origin))
+
+    def submit(self, mode='miro_post', *, key=None):
+        options = {'profile_id': self.profile['id'], 'request_key': key or uuid4().hex,
+                   'mode': mode, 'row_limit': 3, 'post_confirmed': mode == 'miro_post'}
+        status, payload = self.request('POST', '/api/tasks/miro', options)
+        self.assertEqual(status, 201, payload)
+        return json.loads(payload)['task']
+
+    def fixtures(self, *, unconfirmed=False):
+        session = Mock(Id='/app/con[0]/ses[0]', Busy=False, Info=SimpleNamespace(
+            SystemName='PRD', Client='240', User='TEST', Transaction='SESSION_MANAGER', Program='HOME', ScreenNumber=100))
+        client = Mock(session=session, connection=SimpleNamespace(Id='/app/con[0]', Sessions=[session]))
+        client.config = SapConfig('unused', 'PRD', '240', 'TEST', 'test-only')
+        client.close_opened_session.return_value = True
+        modal = Mock(Id=f'{session.Id}/wnd[1]', Type='GuiModalWindow', Text='Simulate Document in THB (Document currency)')
+        popups = {}
+        modal.Close.side_effect = lambda: popups.pop('wnd[1]')
+        session.FindById.side_effect = lambda path, optional: popups.get(path)
+
+        def enter(batch, entry, check, *, directory, **kwargs):
+            check()
+            self.assertIs(batch.session, session)
+            session.Info.Transaction = 'MIRO'
+            session.Info.Program = 'SAPLMR1M'
+            session.Info.ScreenNumber = 6000
+            if directory.name == 'invoice-1':
+                return DevMiroOutcome('SKIPPED', 'MIRO_AMOUNT_NOT_EDITABLE', Decimal('0.18'))
+            popups['wnd[1]'] = modal
+            return DevMiroOutcome('SIMULATED')
+
+        def post(posting, screen, key):
+            popups.pop('wnd[1]')
+            self.assertTrue(self.queue.store.reserve_miro_post(key, posting.request_id))
+            if unconfirmed:
+                raise MiroPostUnconfirmed('synthetic receipt unavailable')
+            number = '510000000' + key[-1][-1]
+            self.queue.store.confirm_miro_post(key, posting.request_id, number, '2026')
+            return number, key[2], '2026'
+
+        def home(screen):
+            session.Info.Transaction = 'SESSION_MANAGER'
+            session.Info.Program = 'HOME'
+            session.Info.ScreenNumber = 100
+
+        return (patch('app.miro.job.MiroSapClient', return_value=client),
+                patch('app.miro.job.sap_config', return_value=client.config),
+                patch('app.miro.runner.MiroRunner.enter', side_effect=enter),
+                patch('app.miro.posting.MiroPosting.post', autospec=True, side_effect=post),
+                patch('app.miro.posting.MiroPosting.return_home', side_effect=home))
+
+    def test_miro_runs_after_mm02_with_download_and_teams_and_removes_selected_source(self):
+        mm02 = make_task(self.queue)
+        status, payload = self.request('PUT', '/api/miro/config', {
+            'source_folder': str(self.source), 'destination_folder': str(self.destination),
+            'webhook_url': 'https://example.api.powerplatform.com/workflow?sig=test-only',
+        })
+        self.assertEqual(status, 200, payload)
+        self.assertNotIn(b'test-only', payload)
+        key = uuid4().hex
+        miro = self.submit(key=key)
+        self.assertEqual(self.submit(key=key)['id'], miro['id'])
+        self.assertEqual(self.queue.store.snapshot('miro')['tasks'][0]['queue_position'], 2)
+        self.assertEqual(self.request('GET', '/api/tasks?kind=miro', remote=True)[0], 403)
+
+        connect, credentials, enter, post, home = self.fixtures()
+        with connect, credentials, enter, post, home, patch('app.miro.delivery.build_opener', return_value=MagicMock()) as http:
+            http.return_value.open.return_value.__enter__.return_value.status = 202
+            self.queue.pause(False)
+            wait_for(lambda: self.queue.store.miro_job(miro['id'])['delivery_status'] == 'sent', 15)
+            notification = json.loads(http.return_value.open.call_args.args[0].data)
+
+        self.assertEqual(self.events, ['mm02', 'miro'])
+        self.assertEqual(self.queue.store.get(mm02['id'])['state'], 'completed')
+        status, payload = self.request('GET', '/api/tasks/' + miro['id'])
+        self.assertEqual(status, 200, payload)
+        card = json.loads(payload)
+        self.assertEqual((card['state'], card['success'], card['skipped']), ('completed', 2, 1))
+        self.assertFalse(self.workbook.exists())
+        self.assertEqual((self.destination / miro['id'] / 'snapshot.xlsx').read_bytes(), self.original)
+        self.assertEqual(self.request('GET', card['result_url'].partition('?')[0], remote=True)[0], 403)
+        status, payload = self.request('GET', card['result_url'], remote=True)
+        self.assertEqual(status, 200)
+        rows = parse_workbook(BytesIO(payload), include_existing_status=True)
+        self.assertEqual([row['Processing Status'] for row in rows], ['SKIPPED', 'Pass', 'Pass', None, None])
+        self.assertEqual(rows[1]['Document Number'], '5100000002')
+        self.assertEqual(notification['attachments'][0]['content']['actions'][0]['url'], ORIGIN + card['result_url'])
+        self.assertEqual(self.queue.store.miro_post_attempt(('PRD', '240', '3030', 'INVOICE-2')), ('5100000002', '2026'))
+
+    def test_simulate_and_unconfirmed_posts_retain_source(self):
+        for mode in ('miro_simulate', 'miro_post'):
+            with self.subTest(mode=mode):
+                self.queue.pause(True)
+                task = self.submit(mode)
+                connect, credentials, enter, post, home = self.fixtures(unconfirmed=True)
+                with connect, credentials, enter, post, home:
+                    self.queue.pause(False)
+                    wait_for(lambda: self.queue.store.get(task['id'])['state'] not in ('queued', 'running'), 15)
+                self.assertEqual(self.queue.store.get(task['id'])['state'], 'completed')
+                self.assertEqual(self.workbook.read_bytes(), self.original)
+                if mode == 'miro_simulate':
+                    self.assertIsNone(self.queue.store.miro_post_attempt(('PRD', '240', '3030', 'INVOICE-2')))
+                else:
+                    self.assertEqual(self.queue.store.miro_post_attempt(('PRD', '240', '3030', 'INVOICE-2')), (None, None))
+
+    def test_replaced_input_is_never_processed(self):
+        task = self.submit()
+        self.workbook.write_bytes(b'replacement report')
+        with patch('app.miro.job.MiroSapClient') as sap:
+            self.queue.pause(False)
+            wait_for(lambda: self.queue.store.get(task['id'])['state'] == 'failed')
+            sap.assert_not_called()
+        self.assertEqual(self.workbook.read_bytes(), b'replacement report')
+
+
+class MiroHistoryTests(unittest.TestCase):
+    def test_confirmed_and_uncertain_legacy_post_history_survives_repeated_import(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source_path = root / 'test.sqlite3'
+            with closing(sqlite3.connect(source_path)) as db:
+                db.execute('''CREATE TABLE local_miro_post_attempts(system_id,client,company,billing_document,
+                    request_id,document_number,fiscal_year)''')
+                db.executemany('INSERT INTO local_miro_post_attempts VALUES(?,?,?,?,?,?,?)', [
+                    ('PRD', '240', '3030', '1', uuid4().hex, '5100000001', '2026'),
+                    ('PRD', '240', '3030', '2', uuid4().hex, None, None),
+                ])
+                db.commit()
+            store = TaskStore(root / 'queue.sqlite3')
+            store.initialize()
+            self.assertEqual(store.import_miro_post_history(source_path), 2)
+            self.assertEqual(store.import_miro_post_history(source_path), 0)
+            self.assertEqual(store.miro_post_attempt(('PRD', '240', '3030', '1')), ('5100000001', '2026'))
+            self.assertEqual(store.miro_post_attempt(('PRD', '240', '3030', '2')), (None, None))
