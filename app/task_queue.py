@@ -65,6 +65,7 @@ class TaskQueue:
         self._wake = threading.Event()
         self._mutex = threading.RLock()
         self._thread = None
+        self._schedule_thread = None
         self._active_id = None
         self._active_stop = None
         self._progress_error = None
@@ -91,8 +92,10 @@ class TaskQueue:
             self._shutdown.clear()
             self._thread = threading.Thread(target=self._work, name="sap-task-queue", daemon=False)
             self._thread.start()
+            self._schedule_thread = threading.Thread(target=self._schedule_miro, name="miro-job-scheduler", daemon=False)
+            self._schedule_thread.start()
         except Exception:
-            self.owner.release()
+            self.close()
             raise
 
     def close(self):
@@ -101,10 +104,22 @@ class TaskQueue:
             if self._active_stop is not None:
                 self._active_stop.set()
         self._wake.set()
-        if self._thread is not None:
+        if self._schedule_thread is not None and self._schedule_thread.is_alive():
+            self._schedule_thread.join()
+        if self._thread is not None and self._thread.is_alive():
             # Do not release ownership while SAP is still finishing its current item.
             self._thread.join()
         self.owner.release()
+
+    def _schedule_miro(self):
+        from app.miro.schedule import run_schedule_loop
+
+        def notify(enqueued):
+            self.changed()
+            if enqueued:
+                self._wake.set()
+
+        run_schedule_loop(self.store, notify, self._shutdown)
 
     def task_dir(self, task_id):
         if not re.fullmatch(r"[a-f0-9]{32}", task_id):

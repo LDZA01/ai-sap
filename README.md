@@ -688,6 +688,14 @@ outcomes and closing its SAP session. Simulate retains the input. The task card
 and Teams use the same download link. Set `SAP_CONSOLE_PUBLIC_ORIGIN` to the
 deployed HTTPS console URL when Teams recipients open this link on other devices.
 
+In **MIRO Jobs**, save the days and time (Bangkok time), profile, mode, and invoice
+limit, then enable the job. Scheduled jobs use an SAP Profile with credentials in
+Windows Credential Manager and join the same queue as manual jobs. Keep SAP Task
+Console running. A scheduled occurrence is queued once and retries for up to 15
+minutes while the input is unavailable. The job list shows the latest status and
+task number. Disabling a job stops future admissions. Queued tasks can be cancelled
+from their cards.
+
 Before switching live MIRO work from the standalone Test console, stop that
 Worker and import its posting history into the new console while its queue is
 stopped. The import retains both confirmed and uncertain Post attempts:

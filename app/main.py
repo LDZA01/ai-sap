@@ -90,6 +90,7 @@ def _public_task(task, store=None):
             data['result_url'] = miro_result_url(task['id'], job['share_key'])
         data['teams_status'] = job['delivery_status']
         data['teams_detail'] = job['delivery_detail']
+        data['schedule_name'] = job['intent'].get('schedule_name')
     return data
 
 

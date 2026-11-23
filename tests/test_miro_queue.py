@@ -2,7 +2,7 @@
 
 import asyncio
 from contextlib import closing
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from io import BytesIO
 import json
@@ -10,6 +10,7 @@ from pathlib import Path
 import sqlite3
 import sys
 import tempfile
+from threading import Event
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, Mock, patch
@@ -22,6 +23,7 @@ from app.task_store import TaskStore
 from app.miro.flow import DevMiroOutcome
 from app.miro.posting import MiroPostUnconfirmed
 from app.miro.profiles import read_password, save_password
+from app.miro.schedule import BANGKOK, dispatch_due_schedules
 from app.miro.workbook import HEADERS, parse_workbook
 from test_task_queue import asgi_request, fake_result, make_task, wait_for, workbook_bytes
 
@@ -178,6 +180,32 @@ class MiroQueueTests(unittest.TestCase):
             wait_for(lambda: self.queue.store.get(task['id'])['state'] == 'failed')
             sap.assert_not_called()
         self.assertEqual(self.workbook.read_bytes(), b'replacement report')
+
+    def test_jobs_api_requires_post_confirmation_and_adds_to_the_paused_shared_queue(self):
+        make_task(self.queue)
+        profile = self.queue.store.save_miro_profile(uuid4().hex, {**PROFILE, 'credential_mode': 'windows_credential_manager'})
+        payload = {'name': 'Accounting morning', 'profile_id': profile['id'], 'mode': 'miro_post', 'row_limit': 3,
+                   'days': [0], 'time': '08:30', 'enabled': True}
+        self.assertEqual(self.request('PUT', '/api/miro/schedules', payload)[0], 422)
+        self.assertEqual(self.request('PUT', '/api/miro/schedules', {**payload, 'post_confirmed': True}, remote=True)[0], 403)
+        self.assertEqual(self.request('PUT', '/api/miro/schedules', {**payload, 'profile_id': self.profile['id'],
+                                                                 'post_confirmed': True})[0], 422)
+        with patch('app.miro.web.datetime', wraps=datetime) as clock:
+            clock.now.return_value = datetime(2031, 1, 6, 8, 0, tzinfo=BANGKOK)
+            status, result = self.request('PUT', '/api/miro/schedules', {**payload, 'post_confirmed': True})
+        self.assertEqual(status, 200, result)
+        schedule_id = json.loads(result)['id']
+        notify = Mock()
+        dispatch_due_schedules(self.queue.store, notify, Event(),
+                               now=datetime(2031, 1, 6, 8, 30, tzinfo=BANGKOK))
+        notify.assert_called_once_with(True)
+        status, result = self.request('GET', '/api/tasks?kind=miro')
+        self.assertEqual(status, 200, result)
+        task, = json.loads(result)['tasks']
+        self.assertEqual((task['state'], task['queue_position'], task['schedule_name']), ('queued', 2, payload['name']))
+        self.assertEqual(self.workbook.read_bytes(), self.original)
+        self.assertEqual(self.request('POST', f'/api/miro/schedules/{schedule_id}/disable')[0], 200)
+        self.assertEqual(self.queue.store.get(task['id'])['state'], 'queued')
 
 
 @unittest.skipUnless(sys.platform == 'win32', 'Windows Credential Manager uses pywin32')

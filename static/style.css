@@ -1230,3 +1230,7 @@ body.modal-open {
 .miro-config[open] > summary { margin-bottom: 1rem; }
 .miro-config form + form { margin-top: 1.5rem; }
 .miro-teams-status { font-size: .875rem; margin-block: .5rem; }
+.miro-config .miro-inline-choice { display: inline-flex; align-items: center; gap: .5rem; }
+.miro-inline-choice input[type="checkbox"] { width: 1rem; min-height: 0; height: 1rem; padding: 0; margin: 0; }
+.miro-job-days { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1rem; }
+#miro-job-table { margin-top: 1rem; }
