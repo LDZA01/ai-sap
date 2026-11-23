@@ -51,9 +51,10 @@ def edit(path, changes):
 
 
 class MfbSession(FakeSession):
-    def __init__(self,**options):
+    def __init__(self,key_fields=MFB_KEYS,value_ids=MFB_VALUE_IDS,combination=MFB_KEY_COMBINATION,**options):
         super().__init__(visible=options.pop('visible',4),capacity=options.pop('capacity',70),**options)
-        self.radio=Control(MFB_KEY_COMBINATION,'GuiRadioButton')
+        self.key_fields,self.value_ids=key_fields,value_ids
+        self.radio=Control(combination,'GuiRadioButton')
         self.wrong_radio=Control('Customer/Your Reference/Material','GuiRadioButton')
         self.key_popup=Control(kind='GuiModalWindow',children=[self.wrong_radio,self.radio])
         self.corrupt=None
@@ -63,7 +64,7 @@ class MfbSession(FakeSession):
         self.dirty=False
         self.message=SapMessage('E','Invalid MFB key') if self.validation_error else SapMessage('','')
         if not self.validation_error:
-            names=[MFB_VALUE_IDS[name].split('[')[0] for name in MFB_KEYS]
+            names=[self.value_ids[name].split('[')[0] for name in self.key_fields]
             rows={row for name,row in self.values if name==names[0]}
             ordered=sorted(rows,key=lambda row:tuple(self.values[name,row] for name in names))
             positions={old:new for new,old in enumerate(ordered)}
