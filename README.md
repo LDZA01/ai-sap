@@ -90,7 +90,7 @@ viewport first, then scanning from the top as needed. Both `ctxtRCTMS-MNAME` and
 `txtRCTMS-MNAME` layouts are supported. Focus the editable value on that matched row,
 recheck its name, open value help, Find the Excel code and select an exact match from
 the visible results' `RCTMS-ATWRT` code column (or `RCTMS-MWERT` on other layouts).
-A matching description or code prefix
+A matching description or code prefix.
 alone is insufficient. An unreadable/missing code, missing characteristic, blank input,
 pending value-help dialog or SAP error stops that row before Save and uses the existing
 MM02 error/reset handling. No fallback to a fixed characteristic row or direct text entry.
