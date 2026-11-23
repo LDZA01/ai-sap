@@ -8,6 +8,7 @@
   const activeStates = new Set(['queued', 'running', 'stopping']);
   formats.zp02 = 'ZP02 – Customer / Your Reference / Material · VK11';
   formats.zpd6 = 'ZPD6 – Customer / Your Reference · VK11';
+  formats.zpdi = 'ZPDI – Price Grp / Cust.Group / Prd.Type / Prd.Cat / Emission / Color.Grp · VK11';
   formats.zpl1 = 'ZPL1 – HPL-Prd.Type / Plate / Thickness / Width(Ft) / Length(Ft) / ColorGrp · VK11';
   formats.zpl1_mfb = 'ZPL1 – Prd.Type / Prd.Cat / Emission / Thickness / W.(FT) / L.(FT) / Col.Grp · VK11';
   formats.zpl3 = 'ZPL3 – HPL-Prd.Type / Plate / Thickness / Width(Ft) / Length(Ft) / ColorGrp · VK11';
@@ -201,13 +202,16 @@
         const zpl3 = selected.value === 'zpl3';
         const mfb = selected.value === 'zpl3_mfb';
         const zpl1mfb = selected.value === 'zpl1_mfb';
-        const pricingFormat = zpl1mfb ? 'zpl1_mfb' : mfb ? 'zpl3_mfb' : zpl3 ? 'zpl3' : zpl1 ? 'zpl1' : zpd6 ? 'zpd6' : 'zp02';
+        const zpdi = selected.value === 'zpdi';
+        const pricingFormat = zpdi ? 'zpdi' : zpl1mfb ? 'zpl1_mfb' : mfb ? 'zpl3_mfb' : zpl3 ? 'zpl3' : zpl1 ? 'zpl1' : zpd6 ? 'zpd6' : 'zp02';
         const pricingLabel = zpl1mfb ? 'ZPL1 MFB' : mfb ? 'ZPL3 MFB' : pricingFormat.toUpperCase();
         document.getElementById('pricing-file-label').textContent = pricingLabel + ' Excel';
         const template = document.getElementById('pricing-template-download');
         template.href = '/api/templates/' + pricingFormat;
         template.textContent = '↓ ดาวน์โหลด Template · ' + pricingLabel;
-        document.getElementById('pricing-layout-guide').textContent = zpl1mfb
+        document.getElementById('pricing-layout-guide').textContent = zpdi
+          ? 'ชีต ZPDI · คีย์ 6 ช่อง · ข้อมูลเริ่มแถว 11 · Amount 30 = ส่วนลด 30% (SAP ใส่เครื่องหมายลบให้)'
+          : zpl1mfb
           ? 'ชีต ZPL1 · คีย์ 7 ช่อง · THB / 1 PC · ไม่ใช้ Customer/Ref/Special · ข้อมูลเริ่มแถว 11'
           : mfb
           ? 'ชีต adjust MFB · Customer G1 / Ref G2 จำเป็น · ข้อมูล F:X เริ่มแถว 4 · Special เว้นว่างได้ · ถ้าใช้สูตร ให้คำนวณใหม่และ Save ก่อนอัปโหลด'
@@ -457,7 +461,7 @@
     element.classList.toggle('has-errors', task.state === 'completed' && task.error > 0);
     element.querySelector('.task-number').textContent = 'Task #' + task.seq;
     element.querySelector('.task-type').textContent = formats[task.format_name];
-    const identifierLabel = task.format_name === 'info_record_flag' ? 'Info Rec.' : ['zpl1_mfb', 'zpl3_mfb'].includes(task.format_name) ? 'MFB Key' : ['zpl1', 'zpl3'].includes(task.format_name) ? 'HPL Key' : task.format_name === 'zpd6' ? 'Reference' : 'Material';
+    const identifierLabel = task.format_name === 'info_record_flag' ? 'Info Rec.' : task.format_name === 'zpdi' ? 'Pricing Key' : ['zpl1_mfb', 'zpl3_mfb'].includes(task.format_name) ? 'MFB Key' : ['zpl1', 'zpl3'].includes(task.format_name) ? 'HPL Key' : task.format_name === 'zpd6' ? 'Reference' : 'Material';
     element.querySelector('.row-identifier-heading').textContent = identifierLabel;
     element.querySelector('.row-columns').textContent = 'Row · ' + identifierLabel + ' · Status';
     const flagSummary = element.querySelector('.task-flag-actions');

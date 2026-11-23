@@ -71,7 +71,8 @@ class MfbSession(FakeSession):
             self.values={(name,positions[row]):value for (name,row),value in self.values.items()}
             for row in range(len(ordered)):
                 for name in ('ctxtKOMG-ZZWIDTH_FT','ctxtKOMG-ZZLENGTH_FT'):
-                    self.values[name,row]=f'{float(self.values[name,row]):.3f}'
+                    if (name,row) in self.values:
+                        self.values[name,row]=f'{float(self.values[name,row]):.3f}'
         if self.corrupt: self.corrupt(self)
 
 
