@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time
+from collections import Counter
 
 from app.pricing_reader import PricingItem
 from app.sap_gui import SapGuiClient, SapMessage
@@ -10,6 +11,7 @@ TABLE_ID = "wnd[0]/usr/tblSAPMV13ATCTRL_FAST_ENTRY"
 CONDITION_ID = "wnd[0]/usr/ctxtRV13A-KSCHL"
 CUSTOMER_ID = "wnd[0]/usr/ctxtKOMG-KUNNR"
 REFERENCE_ID = "wnd[0]/usr/txtKOMG-IHREZ_E"
+DELETE_ROW_ID = "wnd[0]/usr/btnFCODE_ENTF"
 KEY_COMBINATION = "Customer/Your Reference/Material"
 OVERLAP_DIALOG_TITLE = "Errors as a Result of Overlapping Validity Periods"
 VALUE_IDS = {
@@ -25,6 +27,12 @@ VALUE_IDS = {
 
 class PricingRowError(RuntimeError):
     pass
+
+
+class PricingMaterialNotFoundError(PricingRowError):
+    def __init__(self, material, message):
+        super().__init__(message)
+        self.material = material
 
 
 class PricingSaveUnconfirmedError(RuntimeError):
@@ -43,9 +51,15 @@ class Vk11PricingRunner:
         if self.sap.session.findById("wnd[1]", False) is not None:
             raise PricingRowError(f"{stage}: unexpected SAP dialog; no automatic confirmation")
 
-    def _status(self, stage, *, allow_warning=False) -> SapMessage:
+    def _status(self, stage, *, allow_warning=False, missing_materials=()) -> SapMessage:
         message = self.sap.status_bar()
         self.log.info("VK11 stage=%s type=%s id=%s message=%s", stage, message.status, message.result, message.message)
+        if missing_materials and message.status == "E" and message.result.strip() == "VK":
+            bar = self.sap.session.findById("wnd[0]/sbar")
+            if str(bar.MessageNumber).strip().zfill(3) == "056":
+                material = str(bar.MessageParameter(0) or "").strip()
+                if material and any(self._same_code(material, item.material) for item in missing_materials):
+                    raise PricingMaterialNotFoundError(material, message.message)
         if message.status in {"E", "A", "X"} or (message.status == "W" and not allow_warning):
             raise PricingRowError(f"{stage}: {message.message or message.status}")
         return message
@@ -87,11 +101,13 @@ class Vk11PricingRunner:
         self.sap.session.findById("wnd[1]/tbar[0]/btn[0]").Press()
 
     @staticmethod
-    def _same_code(actual, expected, *, numeric_padding=True):
-        actual, expected = actual.strip().casefold(), expected.strip().casefold()
-        if numeric_padding and actual.isdecimal() and expected.isdecimal():
-            return (actual.lstrip("0") or "0") == (expected.lstrip("0") or "0")
-        return actual == expected
+    def _code_key(value, *, numeric_padding=True):
+        value = value.strip().casefold()
+        return (value.lstrip("0") or "0") if numeric_padding and value.isdecimal() else value
+
+    @classmethod
+    def _same_code(cls, actual, expected, *, numeric_padding=True):
+        return cls._code_key(actual, numeric_padding=numeric_padding) == cls._code_key(expected, numeric_padding=numeric_padding)
 
     def _confirm_overlap_dialogs(self, items: list[PricingItem]):
         """User-authorised replacement of existing validity periods after Save."""
@@ -120,32 +136,105 @@ class Vk11PricingRunner:
         if stop_event is not None and stop_event.is_set():
             raise PricingBatchStopped("Stopped before final Save; no pricing records were saved")
 
-    def _validate_entries(self, items, entered):
+    def _validate_entries(self, items, *, header, complete, rejected, on_row_error, stop_event):
         """Enter validates the pending page; it does not save condition records."""
         session = self.sap.session
         session.findById("wnd[0]").sendVKey(0)
         time.sleep(0.3)
-        self._no_dialog("Validate ZP02")
-        self._status("Validate ZP02")
-        for path, value in ((CUSTOMER_ID, items[0].customer), (REFERENCE_ID, items[0].reference)):
+        while True:
+            self._check_stop(stop_event)
+            self._no_dialog("Validate ZP02")
+            try:
+                self._status("Validate ZP02", missing_materials=items)
+                break
+            except PricingMaterialNotFoundError as exc:
+                if on_row_error is None:
+                    raise
+                self._delete_missing_rows(items, exc, on_row_error, stop_event)
+                rejected[self._code_key(exc.material)] = str(exc)
+                # Delete Row itself validates the next row. Read its result before
+                # sending another command; SAP may still display the old viewport.
+        for path, value in ((CUSTOMER_ID, header.customer), (REFERENCE_ID, header.reference)):
             if not self._same_code(session.findById(path).Text, value, numeric_padding=path != REFERENCE_ID):
                 raise PricingRowError("VK11 validated header differs from this task; nothing saved")
+        self._verify_materials(items, len(items), scan_all=complete)
+
+    def _item_key(self, item):
+        return self._code_key(item.material), item.valid_from, item.valid_to
+
+    def _row_key(self, visible):
+        session = self.sap.session
+        values = [session.findById(TABLE_ID + "/" + VALUE_IDS[name].format(row=visible)).Text.strip()
+                  for name in ("material", "valid_from", "valid_to")]
+        return self._code_key(values[0]), values[1], values[2]
+
+    def _delete_missing_rows(self, items, error, on_row_error, stop_event):
+        session = self.sap.session
+        expected = {self._item_key(item): item for item in items if self._same_code(item.material, error.material)}
+        table = session.findById(TABLE_ID)
+        first = int(table.VerticalScrollbar.Position)
+        visible = min(int(table.VisibleRowCount), int(table.RowCount) - first)
+        matches = [(index, self._row_key(index)) for index in range(visible)]
+        matches = [(index, key) for index, key in matches if key in expected]
+        if not matches or len({key for index, key in matches}) != len(matches):
+            raise PricingRowError(f"Cannot uniquely locate missing Material {error.material} and validity periods; nothing saved")
+        # Change selection locally: Deselect All is a server command and would
+        # re-enter validation while an earlier Delete Row is still pending.
+        for index in range(visible):
+            table.GetAbsoluteRow(first + index).Selected = False
+        selected = {index for index, key in matches}
+        for index in selected:
+            table.GetAbsoluteRow(first + index).Selected = True
+        if any(bool(table.GetAbsoluteRow(first + index).Selected) != (index in selected) for index in range(visible)):
+            raise PricingRowError("Cannot verify VK11 row selection for deletion; nothing saved")
+        removed = [expected[key] for index, key in matches]
+        for item in removed:
+            on_row_error(item, str(error))
+        self._check_stop(stop_event)
+        session.findById(DELETE_ROW_ID).Press()
+        removed_rows = {item.row_number for item in removed}
+        items[:] = [item for item in items if item.row_number not in removed_rows]
+        self.log.info("VK11 stage=delete_missing_rows material=%s excel_rows=%s remaining_prepared=%s",
+                      error.material, sorted(removed_rows), len(items))
+
+    def _verify_materials(self, items, entered, *, scan_all):
+        # Enter sorts the WHOLE fast-entry table by material, including earlier pages.
+        # Compare counts, not Excel positions. Before Save, verify every entered row.
+        session = self.sap.session
+        expected = Counter(self._item_key(item) for item in items[:entered])
+        actual = Counter()
         table = session.findById(TABLE_ID)
         first, visible = int(table.VerticalScrollbar.Position), int(table.VisibleRowCount)
-        for absolute in range(first, min(first + visible, entered)):
-            path = TABLE_ID + "/" + VALUE_IDS["material"].format(row=absolute - first)
-            if not self._same_code(session.findById(path).Text, items[absolute].material):
-                raise PricingRowError(f"VK11 material changed at Excel row {items[absolute].row_number}; nothing saved")
+        cursor = 0 if scan_all else first
+        end = entered if scan_all else min(first + visible, entered)
+        while cursor < end:
+            table = session.findById(TABLE_ID)
+            first, visible = int(table.VerticalScrollbar.Position), int(table.VisibleRowCount)
+            if not first <= cursor < first + visible:
+                table.VerticalScrollbar.Position = cursor
+                table = session.findById(TABLE_ID)
+                first, visible = int(table.VerticalScrollbar.Position), int(table.VisibleRowCount)
+            if not first <= cursor < first + visible or cursor >= int(table.RowCount):
+                raise PricingRowError(f"Cannot verify VK11 table row {cursor + 1}; nothing saved")
+            stop = min(first + visible, int(table.RowCount), end)
+            for absolute in range(cursor, stop):
+                actual[self._row_key(absolute - first)] += 1
+            cursor = stop
+        unexpected = actual - expected
+        missing = expected - actual if scan_all else Counter()
+        if unexpected or missing:
+            self.log.error("VK11 material verification entered=%s scanned=%s missing=%s unexpected=%s",
+                           entered, sum(actual.values()), dict(missing), dict(unexpected))
+            raise PricingRowError("VK11 material verification failed before Save: "
+                                  f"missing={dict(missing)}, unexpected={dict(unexpected)}; nothing saved")
+        self.log.info("VK11 stage=verify_materials entered=%s scanned=%s complete=%s",
+                      entered, sum(actual.values()), scan_all)
 
-    def _visible_row(self, absolute, items):
+    def _visible_row(self, absolute):
         session = self.sap.session
         table = session.findById(TABLE_ID)
         first, visible = int(table.VerticalScrollbar.Position), int(table.VisibleRowCount)
         if not first <= absolute < first + visible:
-            # Commit the GUI page's input before scrolling; SAP may expand/recreate it.
-            if absolute:
-                self._validate_entries(items, absolute)
-            table = session.findById(TABLE_ID)
             table.VerticalScrollbar.Position = absolute
             table = session.findById(TABLE_ID)
             first, visible = int(table.VerticalScrollbar.Position), int(table.VisibleRowCount)
@@ -153,12 +242,35 @@ class Vk11PricingRunner:
             raise PricingRowError(f"Cannot reach VK11 table row {absolute + 1}; nothing saved")
         return absolute - first
 
-    def update_items(self, items: list[PricingItem], *, stop_event=None, on_preparing=None) -> SapMessage:
+    def update_items(self, items: list[PricingItem], *, stop_event=None, on_preparing=None,
+                     on_row_error=None) -> SapMessage | None:
         if not items:
             raise PricingRowError("No ZP02 entries to save")
         item = items[0]
         if any((entry.customer, entry.reference) != (item.customer, item.reference) for entry in items):
             raise PricingRowError("One VK11 task must use one Customer/Reference")
+        remaining = self._prepare_items(items, stop_event=stop_event, on_preparing=on_preparing,
+                                        on_row_error=on_row_error)
+        if not remaining:
+            return None
+        self._check_stop(stop_event)
+        self.log.info("VK11 rows=%s stage=save_once", len(remaining))
+        session = self.sap.session
+        try:
+            session.findById("wnd[0]").sendVKey(11)
+            time.sleep(0.5)
+            self._confirm_overlap_dialogs(remaining)
+            message = self._status("Save ZP02", allow_warning=True)
+            if message.status != "S":
+                raise PricingSaveUnconfirmedError("VK11 save was not confirmed: " + (message.message or "no success message"))
+            return message
+        except PricingSaveUnconfirmedError:
+            raise
+        except Exception as exc:
+            raise PricingSaveUnconfirmedError(f"VK11 save was not confirmed: {exc}") from exc
+
+    def _prepare_items(self, items, *, stop_event=None, on_preparing=None, on_row_error=None):
+        item = items[0]
         self._check_stop(stop_event)
         self.log.info("VK11 customer=%s reference=%s rows=%s stage=open",
                       item.customer, item.reference, len(items))
@@ -176,11 +288,25 @@ class Vk11PricingRunner:
             field.Text = value
             if not self._same_code(field.Text, value, numeric_padding=path != REFERENCE_ID):
                 raise PricingRowError(f"VK11 input did not retain requested value: {path}")
-        for absolute, entry in enumerate(items):
+        prepared, rejected = [], {}
+        for index, entry in enumerate(items, 1):
             self._check_stop(stop_event)
-            visible = self._visible_row(absolute, items)
+            if self._code_key(entry.material) in rejected:
+                on_row_error(entry, rejected[self._code_key(entry.material)])
+                continue
+            table = session.findById(TABLE_ID)
+            first, visible = int(table.VerticalScrollbar.Position), int(table.VisibleRowCount)
+            if prepared and not first <= len(prepared) < first + visible:
+                self._validate_entries(prepared, header=item, complete=False, rejected=rejected,
+                                       on_row_error=on_row_error, stop_event=stop_event)
+                if self._code_key(entry.material) in rejected:
+                    on_row_error(entry, rejected[self._code_key(entry.material)])
+                    continue
+            # Deleting invalid rows compacts the table; append after retained rows.
+            absolute = len(prepared)
+            visible = self._visible_row(absolute)
             if on_preparing is not None:
-                on_preparing(entry, absolute + 1, len(items))
+                on_preparing(entry, index, len(items))
             self._check_stop(stop_event)
             material = session.findById(TABLE_ID + "/" + VALUE_IDS["material"].format(row=visible))
             if material.Text.strip():
@@ -190,21 +316,11 @@ class Vk11PricingRunner:
                 if not field.Changeable:
                     raise PricingRowError(f"Excel row {entry.row_number}: VK11 input is not editable: {name}")
                 field.Text = getattr(entry, name)
+            prepared.append(entry)
             self.log.info("VK11 Excel row=%s material=%s table_row=%s stage=prepared_not_saved",
                           entry.row_number, entry.material, absolute + 1)
         self._check_stop(stop_event)
-        self._validate_entries(items, len(items))
+        self._validate_entries(prepared, header=item, complete=True, rejected=rejected,
+                               on_row_error=on_row_error, stop_event=stop_event)
         self._check_stop(stop_event)
-        self.log.info("VK11 rows=%s stage=save_once", len(items))
-        try:
-            session.findById("wnd[0]").sendVKey(11)
-            time.sleep(0.5)
-            self._confirm_overlap_dialogs(items)
-            message = self._status("Save ZP02", allow_warning=True)
-            if message.status != "S":
-                raise PricingSaveUnconfirmedError("VK11 save was not confirmed: " + (message.message or "no success message"))
-            return message
-        except PricingSaveUnconfirmedError:
-            raise
-        except Exception as exc:
-            raise PricingSaveUnconfirmedError(f"VK11 save was not confirmed: {exc}") from exc
+        return prepared
