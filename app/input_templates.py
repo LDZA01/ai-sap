@@ -15,7 +15,7 @@ from app.info_record_reader import INFO_RECORD_FORMAT, REQUIRED_HEADERS as INFO_
 from app.info_record_flag_reader import INFO_RECORD_FLAG_FORMAT
 from app.info_record_flag_actions import FLAG_RESULT_HEADERS
 from app.min_max_stock_reader import MIN_MAX_STOCK_FORMAT, REQUIRED_HEADERS as STOCK_HEADERS
-from app.pricing_reader import PRICING_FORMAT, ZPD6_FORMAT, PRICING_SHEETS
+from app.pricing_reader import PRICING_FORMAT, ZPD6_FORMAT, ZPL1_FORMAT, PRICING_SHEETS
 
 
 @dataclass(frozen=True)
@@ -53,6 +53,25 @@ def _characteristic(title: str, format_name: str, example: str, guidance: str) -
 
 
 TEMPLATES = {
+    ZPL1_FORMAT: InputTemplate(
+        "ZPL1 – HPL Price List", "Template_ZPL1_HPL.xlsx",
+        "ข้อมูลเริ่มแถว 11 · ใช้คีย์ HPL ทั้ง 6 ช่อง · ราคา 1 PC · กรอกครบแล้ว Save รวม",
+        {
+            "Product Type": Column("HPL", "รหัส Product Type ตาม SAP"),
+            "HPL Plate": Column("26", "รหัส HPL Plate ตาม SAP; เก็บเป็น Text"),
+            "HPL Thickness": Column("C", "รหัสความหนา เช่น C ตาม SAP"),
+            "HPL Width (Ft.)": Column(4, "ความกว้างหน่วยฟุต เป็นตัวเลขมากกว่า 0", "number"),
+            "HPL Length (Ft.)": Column(8, "ความยาวหน่วยฟุต เป็นตัวเลขมากกว่า 0", "number"),
+            "HPL Color Grp": Column("H007", "รหัส Color Group ตาม SAP"),
+            "Condition Amount": Column(3500, "ราคาตั้งแต่ 0 ต่อ 1 PC; ใช้ตัวเลข ไม่ใส่คั่นหลักพัน", "number", purpose="update"),
+            "Condition currency": Column("THB", "รหัสสกุลเงินตาม SAP", purpose="update"),
+            "Valid From": Column("01.01.2025", "วันเริ่ม DD.MM.YYYY หรือวันที่ Excel", purpose="update"),
+            "Valid To": Column("31.12.2025", "วันสิ้นสุดต้องไม่ก่อนวันเริ่ม; คีย์ HPL ทั้ง 6 ช่องเหมือนกันต้องไม่มีช่วงวันทับกันในไฟล์", purpose="update"),
+            "Upload Status": Column("", "ผลรันจากระบบ; เว้นว่าง", "output", False),
+            "Upload Message": Column("", "ข้อความผลจาก SAP; ระบบกรอกให้", "output", False),
+            "Upload Fingerprint": Column("", "ระบบใช้ตรวจ Success เมื่อรันซ้ำ; ห้ามแก้", "output", False),
+        },
+    ),
     ZPD6_FORMAT: InputTemplate(
         "ZPD6 – Customer / Reference", "Template_ZPD6_Upload.xlsx",
         "Customer ที่ B1 จำเป็น · ข้อมูลเริ่มแถว 4 · amount เป็นเปอร์เซ็นต์ เช่น 5 = 5% · กรอกครบแล้ว Save รวม",
@@ -283,7 +302,20 @@ def build_template(format_name: str) -> bytes:
         guide.row_dimensions[1].height = 18
         guide.row_dimensions[10].height = 8
         guide.freeze_panes = "A12"
-        if format_name in PRICING_SHEETS:
+        if format_name == ZPL1_FORMAT:
+            data.insert_rows(1, 9)
+            data.title = PRICING_SHEETS[format_name]
+            data.freeze_panes = "A11"
+            for row_number, label, value in ((2, "Tcode", "/nVK11"), (3, "Condition Type", "ZPL1")):
+                data.cell(row_number, 1, label)
+                data.cell(row_number, 2, value)
+                for cell in data[row_number][:2]:
+                    cell.font = Font(name="Calibri", size=11)
+                    cell.number_format = "@"
+                    cell.fill = PatternFill("solid", fgColor="D9D9D9" if cell.column == 1 else "FFFFFF")
+            guide["B2"] = "ชีต ZPL1: คง /nVK11 ที่ B2 และ ZPL1 ที่ B3; หัวคอลัมน์แถว 10 ข้อมูลเริ่มแถว 11"
+            guide["B5"] = "รับ .xlsx และ .xlsm เฉพาะข้อมูล; ไม่รัน Macro และดาวน์โหลดผลเป็น .xlsx"
+        elif format_name in PRICING_SHEETS:
             data.insert_rows(1, 2)
             data.title = PRICING_SHEETS[format_name]
             data.freeze_panes = "A4"

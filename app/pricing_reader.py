@@ -15,11 +15,18 @@ from app.info_record_reader import _identifier
 
 PRICING_FORMAT = "zp02"
 ZPD6_FORMAT = "zpd6"
+ZPL1_FORMAT = "zpl1"
+ZPL1_KEYS = ("product_type", "hpl_plate", "hpl_thickness", "hpl_width", "hpl_length", "hpl_color_group")
 SHEET_NAME = "ZP02_Upload"
 ZPD6_SHEET = "ZPD6 - Cust - Ref"
-PRICING_SHEETS = {PRICING_FORMAT: SHEET_NAME, ZPD6_FORMAT: ZPD6_SHEET}
+PRICING_SHEETS = {PRICING_FORMAT: SHEET_NAME, ZPD6_FORMAT: ZPD6_SHEET, ZPL1_FORMAT: "ZPL1"}
+HEADER_ROWS = {PRICING_FORMAT: 3, ZPD6_FORMAT: 3, ZPL1_FORMAT: 10}
 INPUT_HEADERS = ("Material", "Amount", "Currency", "Per", "UoM", "Valid From", "Valid To")
-PRICING_HEADERS = {PRICING_FORMAT: INPUT_HEADERS, ZPD6_FORMAT: ("Ref.", "amount", "valid from", "valid to")}
+PRICING_HEADERS = {
+    PRICING_FORMAT: INPUT_HEADERS, ZPD6_FORMAT: ("Ref.", "amount", "valid from", "valid to"),
+    ZPL1_FORMAT: ("Product Type", "HPL Plate", "HPL Thickness", "HPL Width (Ft.)", "HPL Length (Ft.)",
+                  "HPL Color Grp", "Condition Amount", "Condition currency", "Valid From", "Valid To"),
+}
 OPTIONAL_HEADERS = {ZPD6_FORMAT: ("Proc. Stat", "unit")}
 PRICING_FORMATS = frozenset(PRICING_SHEETS)
 OUTPUT_HEADERS = ("Upload Status", "Upload Message", "Upload Fingerprint")
@@ -43,6 +50,18 @@ class PricingItem:
     format_name: str = PRICING_FORMAT
     processing_status: str = ""
     unit: str = ""
+    product_type: str = ""
+    hpl_plate: str = ""
+    hpl_thickness: str = ""
+    hpl_width: str = ""
+    hpl_length: str = ""
+    hpl_color_group: str = ""
+
+    @property
+    def display_identifier(self):
+        if self.format_name == ZPL1_FORMAT:
+            return " / ".join(getattr(self, name) for name in ZPL1_KEYS)
+        return self.reference if self.format_name == ZPD6_FORMAT else self.material
 
     def fingerprint(self) -> str:
         values = [getattr(self, key) for key in (
@@ -51,6 +70,8 @@ class PricingItem:
         # Preserve fingerprints of existing ZP02 results; other conditions are separate.
         if self.format_name != PRICING_FORMAT:
             values = [self.format_name, self.processing_status, self.unit, *values]
+        if self.format_name == ZPL1_FORMAT:
+            values.extend(getattr(self, name) for name in ZPL1_KEYS)
         return hashlib.sha256(json.dumps(values, ensure_ascii=False).encode("utf-8")).hexdigest()
 
     def already_saved(self) -> bool:
@@ -74,7 +95,8 @@ def _columns(sheet, format_name=PRICING_FORMAT):
     required = PRICING_HEADERS[format_name]
     names = {name.casefold(): name for name in (*required, *OPTIONAL_HEADERS.get(format_name, ()), *OUTPUT_HEADERS)}
     columns = {}
-    for cell in next(sheet.iter_rows(min_row=3, max_row=3)):
+    header_row = HEADER_ROWS[format_name]
+    for cell in next(sheet.iter_rows(min_row=header_row, max_row=header_row)):
         name = names.get(_text(cell.value).casefold())
         if name is not None:
             if name in columns:
@@ -82,7 +104,7 @@ def _columns(sheet, format_name=PRICING_FORMAT):
             columns[name] = cell.column
     missing = [name for name in required if name not in columns]
     if missing:
-        raise ValueError(f"{format_name.upper()} row 3 requires headers: " + ", ".join(missing))
+        raise ValueError(f"{format_name.upper()} row {header_row} requires headers: " + ", ".join(missing))
     return columns
 
 
@@ -115,6 +137,9 @@ def _date(cell, name, row_number):
 
 
 def load_pricing(path: Path, limit: int | None = None, *, format_name=PRICING_FORMAT) -> list[PricingItem]:
+    if format_name == ZPL1_FORMAT:
+        from app.zpl1_pricing_reader import load_zpl1
+        return load_zpl1(path, limit=limit)
     if format_name == ZPD6_FORMAT:
         from app.zpd6_pricing_reader import load_zpd6
         return load_zpd6(path, limit=limit)
@@ -186,7 +211,7 @@ class PricingStatusWriter:
             for name in OUTPUT_HEADERS:
                 if name not in self.columns:
                     self.columns[name] = self.sheet.max_column + 1
-                    self.sheet.cell(3, self.columns[name], name)
+                    self.sheet.cell(HEADER_ROWS[format_name], self.columns[name], name)
             self.workbook.active = self.workbook.sheetnames.index(self.sheet.title)
         except Exception:
             self.workbook.close()

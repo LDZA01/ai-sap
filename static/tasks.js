@@ -8,6 +8,7 @@
   const activeStates = new Set(['queued', 'running', 'stopping']);
   formats.zp02 = 'ZP02 – Customer / Your Reference / Material · VK11';
   formats.zpd6 = 'ZPD6 – Customer / Your Reference · VK11';
+  formats.zpl1 = 'ZPL1 – HPL Price List · VK11';
   const kinds = ['mm02', 'bom', 'pricing'];
   const tabHashes = {mm02: '#updates', bom: '#bom', pricing: '#pricing'};
   const cards = Object.fromEntries(kinds.map(kind => [kind, new Map()]));
@@ -193,11 +194,15 @@
       } else if (kind === 'pricing') {
         const selected = form.elements.format_name.selectedOptions[0];
         const zpd6 = selected.value === 'zpd6';
-        document.getElementById('pricing-file-label').textContent = zpd6 ? 'ZPD6 Excel' : 'ZP02 Excel';
+        const zpl1 = selected.value === 'zpl1';
+        const pricingFormat = zpl1 ? 'zpl1' : zpd6 ? 'zpd6' : 'zp02';
+        document.getElementById('pricing-file-label').textContent = pricingFormat.toUpperCase() + ' Excel';
         const template = document.getElementById('pricing-template-download');
-        template.href = '/api/templates/' + (zpd6 ? 'zpd6' : 'zp02');
-        template.textContent = '↓ ดาวน์โหลด Template · ' + (zpd6 ? 'ZPD6' : 'ZP02');
-        document.getElementById('pricing-layout-guide').textContent = zpd6
+        template.href = '/api/templates/' + pricingFormat;
+        template.textContent = '↓ ดาวน์โหลด Template · ' + pricingFormat.toUpperCase();
+        document.getElementById('pricing-layout-guide').textContent = zpl1
+          ? 'ชีต ZPL1 · คีย์ HPL 6 ช่อง · ราคา 1 PC · ข้อมูลเริ่มแถว 11'
+          : zpd6
           ? 'ชีต ZPD6 - Cust - Ref · Customer ที่ B1 · Reference แต่ละแถว · amount เช่น 5 = 5% · ข้อมูลเริ่มแถว 4'
           : 'ชีต ZP02_Upload · Customer ที่ B1 · Reference ที่ B2 · ข้อมูลเริ่มแถว 4';
         const preview = isPreviewFormat();
@@ -439,7 +444,7 @@
     element.classList.toggle('has-errors', task.state === 'completed' && task.error > 0);
     element.querySelector('.task-number').textContent = 'Task #' + task.seq;
     element.querySelector('.task-type').textContent = formats[task.format_name];
-    const identifierLabel = task.format_name === 'info_record_flag' ? 'Info Rec.' : task.format_name === 'zpd6' ? 'Reference' : 'Material';
+    const identifierLabel = task.format_name === 'info_record_flag' ? 'Info Rec.' : task.format_name === 'zpl1' ? 'HPL Key' : task.format_name === 'zpd6' ? 'Reference' : 'Material';
     element.querySelector('.row-identifier-heading').textContent = identifierLabel;
     element.querySelector('.row-columns').textContent = 'Row · ' + identifierLabel + ' · Status';
     const flagSummary = element.querySelector('.task-flag-actions');

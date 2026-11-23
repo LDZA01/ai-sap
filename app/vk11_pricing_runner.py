@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import time
 from collections import Counter
+from decimal import Decimal, InvalidOperation
 
-from app.pricing_reader import PricingItem, PRICING_FORMAT, ZPD6_FORMAT, PRICING_FORMATS
+from app.pricing_reader import PricingItem, PRICING_FORMAT, ZPD6_FORMAT, ZPL1_FORMAT, ZPL1_KEYS, PRICING_FORMATS
 from app.sap_gui import SapGuiClient, SapMessage
 
 TABLE_ID = "wnd[0]/usr/tblSAPMV13ATCTRL_FAST_ENTRY"
@@ -30,6 +31,21 @@ ZPD6_VALUE_IDS = {
     "unit": "ctxtKONP-KONWA[5,{row}]",
     "valid_from": "ctxtRV13A-DATAB[10,{row}]",
     "valid_to": "ctxtRV13A-DATBI[11,{row}]",
+}
+ZPL1_KEY_COMBINATION = "HPL-Prd.Type/Plate/Thickness/Width(Ft)/Length(Ft)/ColorGrp"
+ZPL1_VALUE_IDS = {
+    "product_type": "ctxtKOMG-ZZPRODTYPE[0,{row}]",
+    "hpl_plate": "ctxtKOMG-ZZHPLPLATE[1,{row}]",
+    "hpl_thickness": "ctxtKOMG-ZZHPLTHICK[2,{row}]",
+    "hpl_width": "ctxtKOMG-ZZHPLWIDTHF[3,{row}]",
+    "hpl_length": "ctxtKOMG-ZZHPLLENGTHF[4,{row}]",
+    "hpl_color_group": "ctxtKOMG-ZZHPLCOLORGRP[5,{row}]",
+    "amount": "txtKONP-KBETR[9,{row}]",
+    "currency": "ctxtKONP-KONWA[10,{row}]",
+    "per": "txtKONP-KPEIN[11,{row}]",
+    "uom": "ctxtKONP-KMEIN[12,{row}]",
+    "valid_from": "ctxtRV13A-DATAB[15,{row}]",
+    "valid_to": "ctxtRV13A-DATBI[16,{row}]",
 }
 
 
@@ -61,8 +77,15 @@ class Vk11PricingRunner:
         self.identity = "reference" if format_name == ZPD6_FORMAT else "material"
         self.value_ids = ZPD6_VALUE_IDS if format_name == ZPD6_FORMAT else VALUE_IDS
         self.key_combination = "Customer/Your Reference" if format_name == ZPD6_FORMAT else KEY_COMBINATION
+        if format_name == ZPL1_FORMAT:
+            self.identity = "product_type"
+            self.value_ids = ZPL1_VALUE_IDS
+            self.key_combination = ZPL1_KEY_COMBINATION
+        self.key_fields = ZPL1_KEYS if format_name == ZPL1_FORMAT else (self.identity,)
 
     def _headers(self, item):
+        if self.format_name == ZPL1_FORMAT:
+            return []
         fields = [(CUSTOMER_ID, item.customer)]
         if self.format_name == PRICING_FORMAT:
             fields.append((REFERENCE_ID, item.reference))
@@ -184,12 +207,31 @@ class Vk11PricingRunner:
         self._verify_materials(items, len(items), scan_all=complete)
 
     def _item_key(self, item):
+        if self.format_name == ZPL1_FORMAT:
+            return (*self._hpl_key([getattr(item, name) for name in ZPL1_KEYS]), item.valid_from, item.valid_to)
         return self._identity_key(getattr(item, self.identity)), item.valid_from, item.valid_to
+
+    def _hpl_key(self, values):
+        result = []
+        for name, value in zip(ZPL1_KEYS, values):
+            if name in {"hpl_width", "hpl_length"}:
+                try:
+                    number = Decimal(value.strip())
+                    if not number.is_finite():
+                        raise InvalidOperation
+                    result.append(str(number.normalize()))
+                except InvalidOperation:
+                    raise PricingRowError(f"Cannot verify ZPL1 {name}: {value!r}; nothing saved") from None
+            else:
+                result.append(self._code_key(value, numeric_padding=False))
+        return tuple(result)
 
     def _row_key(self, visible):
         session = self.sap.session
         values = [session.findById(TABLE_ID + "/" + self.value_ids[name].format(row=visible)).Text.strip()
-                  for name in (self.identity, "valid_from", "valid_to")]
+                  for name in (*self.key_fields, "valid_from", "valid_to")]
+        if self.format_name == ZPL1_FORMAT:
+            return (*self._hpl_key(values[:6]), *values[6:])
         return self._identity_key(values[0]), values[1], values[2]
 
     def _delete_missing_rows(self, items, error, on_row_error, stop_event):
@@ -334,8 +376,9 @@ class Vk11PricingRunner:
             if on_preparing is not None:
                 on_preparing(entry, index, len(items))
             self._check_stop(stop_event)
-            material = session.findById(TABLE_ID + "/" + self.value_ids[self.identity].format(row=visible))
-            if material.Text.strip():
+            occupied = any(session.findById(TABLE_ID + "/" + self.value_ids[name].format(row=visible)).Text.strip()
+                           for name in self.key_fields)
+            if occupied:
                 raise PricingRowError(f"VK11 target row is not empty at Excel row {entry.row_number}; nothing saved")
             for name, suffix in self.value_ids.items():
                 if name == "processing_status" and not entry.processing_status:
@@ -344,13 +387,13 @@ class Vk11PricingRunner:
                 if not field.Changeable:
                     raise PricingRowError(f"Excel row {entry.row_number}: VK11 input is not editable: {name}")
                 value = getattr(entry, name)
-                maximum = getattr(field, "MaxLength", None) if self.format_name == ZPD6_FORMAT else None
+                maximum = getattr(field, "MaxLength", None) if self.format_name in {ZPD6_FORMAT, ZPL1_FORMAT} else None
                 if maximum and len(value) > int(maximum):
                     raise PricingRowError(f"Excel row {entry.row_number}: {name} exceeds SAP field length {maximum}; nothing saved")
                 field.Text = value
             prepared.append(entry)
-            self.log.info("VK11 Excel row=%s material=%s table_row=%s stage=prepared_not_saved",
-                          entry.row_number, entry.material, absolute + 1)
+            self.log.info("VK11 Excel row=%s identifier=%s table_row=%s stage=prepared_not_saved",
+                          entry.row_number, entry.display_identifier, absolute + 1)
         self._check_stop(stop_event)
         self._validate_entries(prepared, header=item, complete=True, rejected=rejected,
                                on_row_error=on_row_error, stop_event=stop_event)
