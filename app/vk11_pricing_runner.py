@@ -5,13 +5,15 @@ import time
 from collections import Counter
 from decimal import Decimal, InvalidOperation
 
-from app.pricing_reader import PricingItem, PRICING_FORMAT, ZPD6_FORMAT, ZPDI_FORMAT, ZPDI_KEYS, ZPL1_MFB_FORMAT, ZPL3_FORMAT, ZPL3_MFB_FORMAT, MFB_KEYS, COMPOSITE_FORMATS, HPL_FORMATS, ZPL1_KEYS, PRICING_FORMATS
+from app.pricing_reader import PricingItem, PRICING_FORMAT, ZPD6_FORMAT, ZPDA_FORMAT, ZPDI_FORMAT, ZPDI_KEYS, ZPL1_MFB_FORMAT, ZPL3_FORMAT, ZPL3_MFB_FORMAT, MFB_KEYS, COMPOSITE_FORMATS, HPL_FORMATS, ZPL1_KEYS, PRICING_FORMATS
 from app.sap_gui import SapGuiClient, SapMessage
 
 TABLE_ID = "wnd[0]/usr/tblSAPMV13ATCTRL_FAST_ENTRY"
 CONDITION_ID = "wnd[0]/usr/ctxtRV13A-KSCHL"
 CUSTOMER_ID = "wnd[0]/usr/ctxtKOMG-KUNNR"
 REFERENCE_ID = "wnd[0]/usr/txtKOMG-IHREZ_E"
+AGENT_ID = "wnd[0]/usr/ctxtKOMG-ZZAGENT"
+ZPDA_KEY_COMBINATION = "Customer/Agent/Material"
 DELETE_ROW_ID = "wnd[0]/usr/btnFCODE_ENTF"
 KEY_COMBINATION = "Customer/Your Reference/Material"
 OVERLAP_DIALOG_TITLE = "Errors as a Result of Overlapping Validity Periods"
@@ -32,6 +34,7 @@ ZPD6_VALUE_IDS = {
     "valid_from": "ctxtRV13A-DATAB[10,{row}]",
     "valid_to": "ctxtRV13A-DATBI[11,{row}]",
 }
+ZPDA_VALUE_IDS = {name: VALUE_IDS[name] for name in ("material", "amount", "valid_from", "valid_to")}
 ZPL1_KEY_COMBINATION = "HPL-Prd.Type/Plate/Thickness/Width(Ft)/Length(Ft)/ColorGrp"
 ZPL1_VALUE_IDS = {
     "product_type": "ctxtKOMG-ZZPRODTYPE[0,{row}]",
@@ -117,6 +120,9 @@ class Vk11PricingRunner:
         self.identity = "reference" if format_name == ZPD6_FORMAT else "material"
         self.value_ids = ZPD6_VALUE_IDS if format_name == ZPD6_FORMAT else VALUE_IDS
         self.key_combination = "Customer/Your Reference" if format_name == ZPD6_FORMAT else KEY_COMBINATION
+        if format_name == ZPDA_FORMAT:
+            self.value_ids = ZPDA_VALUE_IDS
+            self.key_combination = ZPDA_KEY_COMBINATION
         if format_name in HPL_FORMATS:
             self.identity = "product_type"
             self.value_ids = ZPL1_VALUE_IDS
@@ -146,6 +152,8 @@ class Vk11PricingRunner:
         if self.format_name in HPL_FORMATS or self.format_name in {ZPL1_MFB_FORMAT, ZPDI_FORMAT}:
             return []
         fields = [(CUSTOMER_ID, item.customer)]
+        if self.format_name == ZPDA_FORMAT:
+            fields.append((AGENT_ID, item.agent))
         if self.format_name in {PRICING_FORMAT, ZPL3_MFB_FORMAT}:
             fields.append((REFERENCE_ID, item.reference))
         return fields
@@ -341,7 +349,7 @@ class Vk11PricingRunner:
         # Compare counts, not Excel positions. Before Save, verify every entered row.
         session = self.sap.session
         expected = Counter(self._item_key(item) for item in items[:entered])
-        expected_items = {self._item_key(item): item for item in items[:entered]} if self.format_name == ZPDI_FORMAT else {}
+        expected_items = {self._item_key(item): item for item in items[:entered]} if self.format_name in {ZPDI_FORMAT, ZPDA_FORMAT} else {}
         actual = Counter()
         table = session.findById(TABLE_ID)
         first, visible = int(table.VerticalScrollbar.Position), int(table.VisibleRowCount)
@@ -362,7 +370,7 @@ class Vk11PricingRunner:
                 key = self._row_key(visible_row)
                 actual[key] += 1
                 if key in expected_items:
-                    self._verify_zpdi_percentage(expected_items[key], visible_row)
+                    self._verify_discount_percentage(expected_items[key], visible_row)
             cursor = stop
         unexpected = actual - expected
         missing = expected - actual if scan_all else Counter()
@@ -374,23 +382,25 @@ class Vk11PricingRunner:
         self.log.info("VK11 stage=verify_materials entered=%s scanned=%s complete=%s",
                       entered, sum(actual.values()), scan_all)
 
-    def _verify_zpdi_percentage(self, item, visible):
+    def _verify_discount_percentage(self, item, visible):
         session = self.sap.session
+        condition = self.condition_type
+        unit_column, calculation_column = (5, 8) if self.format_name == ZPDA_FORMAT else (10, 13)
         text = self._value_field("amount", visible).Text.strip().replace(",", "")
         if text.endswith("-"):
             text = "-" + text[:-1]
         try:
             amount = Decimal(text)
         except InvalidOperation:
-            raise PricingRowError(f"Cannot verify ZPDI discount: {text!r}; nothing saved") from None
-        path = TABLE_ID + f"/ctxtKONP-KONWA[10,{visible}]"
+            raise PricingRowError(f"Cannot verify {condition} discount: {text!r}; nothing saved") from None
+        path = TABLE_ID + f"/ctxtKONP-KONWA[{unit_column},{visible}]"
         unit = session.findById(path, False)
         if unit is None:
             unit = session.findById(path.replace("ctxtKONP", "txtKONP"), False)
-        calculation = session.findById(TABLE_ID + f"/ctxtRV13A-KRECH[13,{visible}]")
+        calculation = session.findById(TABLE_ID + f"/ctxtRV13A-KRECH[{calculation_column},{visible}]")
         if (not amount.is_finite() or amount != -Decimal(item.amount) or unit is None
                 or unit.Text.strip() != "%" or calculation.Text.strip() != "A"):
-            raise PricingRowError(f"Excel row {item.row_number}: ZPDI discount percentage differs from input or SAP calculation type; nothing saved")
+            raise PricingRowError(f"Excel row {item.row_number}: {condition} discount percentage differs from input or SAP calculation type; nothing saved")
 
     def _visible_row(self, absolute):
         session = self.sap.session
@@ -412,7 +422,7 @@ class Vk11PricingRunner:
         if any(entry.format_name != self.format_name for entry in items):
             raise PricingRowError("Pricing entries do not match the selected condition type")
         if any(self._headers(entry) != self._headers(item) for entry in items):
-            raise PricingRowError("One VK11 task must use one Customer/Reference")
+            raise PricingRowError("One VK11 task must use the same header values for every row")
         remaining = self._prepare_items(items, stop_event=stop_event, on_preparing=on_preparing,
                                         on_row_error=on_row_error)
         if not remaining:
@@ -449,6 +459,9 @@ class Vk11PricingRunner:
             field = session.findById(path)
             if not field.Changeable:
                 raise PricingRowError(f"VK11 input is not editable: {path}")
+            maximum = getattr(field, "MaxLength", None) if self.format_name == ZPDA_FORMAT else None
+            if maximum and len(value) > int(maximum):
+                raise PricingRowError(f"VK11 header exceeds SAP field length {maximum}: {path}; nothing saved")
             field.Text = value
             if not self._same_code(field.Text, value, numeric_padding=path != REFERENCE_ID):
                 raise PricingRowError(f"VK11 input did not retain requested value: {path}")
@@ -485,7 +498,7 @@ class Vk11PricingRunner:
                 if not field.Changeable:
                     raise PricingRowError(f"Excel row {entry.row_number}: VK11 input is not editable: {name}")
                 value = getattr(entry, name)
-                maximum = getattr(field, "MaxLength", None) if self.format_name in COMPOSITE_FORMATS or self.format_name == ZPD6_FORMAT else None
+                maximum = getattr(field, "MaxLength", None) if self.format_name in COMPOSITE_FORMATS or self.format_name in {ZPD6_FORMAT, ZPDA_FORMAT} else None
                 if maximum and len(value) > int(maximum):
                     raise PricingRowError(f"Excel row {entry.row_number}: {name} exceeds SAP field length {maximum}; nothing saved")
                 field.Text = value

@@ -16,7 +16,7 @@ from app.info_record_reader import INFO_RECORD_FORMAT, REQUIRED_HEADERS as INFO_
 from app.info_record_flag_reader import INFO_RECORD_FLAG_FORMAT
 from app.info_record_flag_actions import FLAG_RESULT_HEADERS
 from app.min_max_stock_reader import MIN_MAX_STOCK_FORMAT, REQUIRED_HEADERS as STOCK_HEADERS
-from app.pricing_reader import PRICING_FORMAT, ZPD6_FORMAT, ZPDI_FORMAT, ZPL1_FORMAT, ZPL1_MFB_FORMAT, ZPL3_FORMAT, ZPL3_MFB_FORMAT, PRICING_SHEETS
+from app.pricing_reader import PRICING_FORMAT, ZPD6_FORMAT, ZPDA_FORMAT, ZPDI_FORMAT, ZPL1_FORMAT, ZPL1_MFB_FORMAT, ZPL3_FORMAT, ZPL3_MFB_FORMAT, PRICING_SHEETS
 from app.zpl3_pricing_reader import ZPL3_COLUMNS, MFB_COLUMNS
 
 
@@ -222,6 +222,19 @@ TEMPLATES[ZPDI_FORMAT] = InputTemplate(
 )
 
 
+TEMPLATES[ZPDA_FORMAT] = InputTemplate(
+    "ZPDA – Customer / Agent / Material", "Template_ZPDA.xlsx",
+    "Customer ที่ B4 / Agent ที่ B5 จำเป็น · ข้อมูลเริ่มแถว 11 · Amount 5 = ส่วนลด 5% · SAP เติมเครื่องหมายลบให้",
+    {
+        "Material": Column("P0AA00100912", "รหัส Material สำหรับ SAP; เก็บเป็น Text"),
+        "Amount": Column(5, "ขนาดส่วนลดตั้งแต่ 0; 5 = 5% ไม่ต้องใส่เครื่องหมายลบหรือใช้รูปแบบเปอร์เซ็นต์ใน Excel", "number", purpose="update"),
+        "Valid From": TEMPLATES[ZPL1_FORMAT].columns["Valid From"],
+        "Valid To": TEMPLATES[ZPL1_FORMAT].columns["Valid To"],
+        **{name: column for name, column in TEMPLATES[ZPL1_FORMAT].columns.items() if column.kind == "output"},
+    },
+)
+
+
 TEMPLATES[ZPL1_MFB_FORMAT] = InputTemplate(
     "ZPL1 – Prd.Type / Prd.Cat / Emission / Thickness / W.(FT) / L.(FT) / Col.Grp",
     "Template_ZPL1_Product_Category.xlsx",
@@ -420,11 +433,11 @@ def build_template(format_name: str) -> bytes:
                         cell.alignment = Alignment(vertical="top", wrap_text=True)
                         cell.fill = PatternFill("solid", fgColor="D9D9D9" if cell.column < 3 else "FFFFFF")
                     guide.row_dimensions[row[0].row].height = 32
-        elif format_name in {ZPL1_FORMAT, ZPL1_MFB_FORMAT, ZPDI_FORMAT}:
+        elif format_name in {ZPL1_FORMAT, ZPL1_MFB_FORMAT, ZPDI_FORMAT, ZPDA_FORMAT}:
             data.insert_rows(1, 9)
             data.title = PRICING_SHEETS[format_name]
             data.freeze_panes = "A11"
-            condition = "ZPDI" if format_name == ZPDI_FORMAT else "ZPL1"
+            condition = format_name.upper() if format_name in {ZPDI_FORMAT, ZPDA_FORMAT} else "ZPL1"
             for row_number, label, value in ((2, "Tcode", "/nVK11"), (3, "Condition Type", condition)):
                 data.cell(row_number, 1, label)
                 data.cell(row_number, 2, value)
@@ -435,6 +448,21 @@ def build_template(format_name: str) -> bytes:
             guide["B2"] = "ชีต ZPL1: คง /nVK11 ที่ B2 และ ZPL1 ที่ B3; หัวคอลัมน์แถว 10 ข้อมูลเริ่มแถว 11"
             if format_name == ZPDI_FORMAT:
                 guide["B2"] = "ชีต ZPDI: คง /nVK11 ที่ B2 และ ZPDI ที่ B3; หัวคอลัมน์แถว 10 ข้อมูลเริ่มแถว 11"
+            if format_name == ZPDA_FORMAT:
+                guide["B2"] = "ชีต ZPDA: /nVK11 ที่ B2 และ ZPDA ที่ B3; Customer ที่ B4 / Agent ที่ B5 จำเป็น; หัวคอลัมน์แถว 10 ข้อมูลเริ่มแถว 11"
+                for row_number, label in ((4, "Customer No."), (5, "Agent")):
+                    data.cell(row_number, 1, label)
+                    for column in (1, 2):
+                        cell = data.cell(row_number, column)
+                        cell.font = Font(name="Calibri", size=11)
+                        cell.number_format = "@"
+                        cell.fill = PatternFill("solid", fgColor="D9D9D9" if column == 1 else "FFFFFF")
+                    guide.append([f"{label} (B{row_number})", "ค้นหา / ระบุรายการ", "จำเป็น", "102860", "รหัส SAP สำหรับทุกรายการ; เก็บเป็น Text"])
+                    for cell in guide[guide.max_row]:
+                        cell.font = Font(name="Calibri", size=11)
+                        cell.alignment = Alignment(vertical="top", wrap_text=True)
+                        cell.fill = PatternFill("solid", fgColor="D9D9D9" if cell.column < 3 else "FFFFFF")
+                    guide.row_dimensions[guide.max_row].height = 32
             guide["B5"] = "รับ .xlsx และ .xlsm เฉพาะข้อมูล; ไม่รัน Macro และดาวน์โหลดผลเป็น .xlsx"
         elif format_name in PRICING_SHEETS:
             data.insert_rows(1, 2)

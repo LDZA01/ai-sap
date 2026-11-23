@@ -16,6 +16,7 @@ from app.info_record_reader import _identifier
 PRICING_FORMAT = "zp02"
 ZPD6_FORMAT = "zpd6"
 ZPDI_FORMAT = "zpdi"
+ZPDA_FORMAT = "zpda"
 ZPDI_KEYS = ("price_group", "customer_group", "product_type", "product_category", "emission", "color_group")
 ZPL1_FORMAT = "zpl1"
 ZPL1_MFB_FORMAT = "zpl1_mfb"
@@ -31,11 +32,14 @@ ZPD6_SHEET = "ZPD6 - Cust - Ref"
 PRICING_SHEETS = {PRICING_FORMAT: SHEET_NAME, ZPD6_FORMAT: ZPD6_SHEET, ZPL1_FORMAT: "ZPL1", ZPL3_FORMAT: "adjust HPL", ZPL3_MFB_FORMAT: "adjust MFB"}
 PRICING_SHEETS[ZPL1_MFB_FORMAT] = "ZPL1"
 PRICING_SHEETS[ZPDI_FORMAT] = "ZPDI"
+PRICING_SHEETS[ZPDA_FORMAT] = "ZPDA"
 HEADER_ROWS = {PRICING_FORMAT: 3, ZPD6_FORMAT: 3, ZPL1_FORMAT: 10, ZPL3_FORMAT: 3, ZPL3_MFB_FORMAT: 3}
 HEADER_ROWS[ZPL1_MFB_FORMAT] = 10
 HEADER_ROWS[ZPDI_FORMAT] = 10
+HEADER_ROWS[ZPDA_FORMAT] = 10
 INPUT_HEADERS = ("Material", "Amount", "Currency", "Per", "UoM", "Valid From", "Valid To")
 PRICING_HEADERS = {
+    ZPDA_FORMAT: ("Material", "Amount", "Valid From", "Valid To"),
     ZPDI_FORMAT: ("Price_G", "Cust_G", "Pro_Type", "Pro_Cat", "Emission", "Color_G", "Amount", "Valid_From", "Valid_To"),
     ZPL1_MFB_FORMAT: ("PROD_TYPE", "PROD_CAT", "EMISSION", "THICKNESS", "WIDTH_FT", "LENGTH_FT", "COLORGRP", "AMOUNT", "Valid_From", "Valid_To"),
     PRICING_FORMAT: INPUT_HEADERS, ZPD6_FORMAT: ("Ref.", "amount", "valid from", "valid to"),
@@ -81,6 +85,7 @@ class PricingItem:
     special: str = ""
     price_group: str = ""
     customer_group: str = ""
+    agent: str = ""
 
     @property
     def display_identifier(self):
@@ -110,6 +115,8 @@ class PricingItem:
             values.extend(getattr(self, name) for name in MFB_KEYS[:-1])
         if self.format_name == ZPDI_FORMAT:
             values.extend([*(getattr(self, name) for name in ZPDI_KEYS), self.calculation_type])
+        if self.format_name == ZPDA_FORMAT:
+            values.extend([self.agent, self.calculation_type])
         return hashlib.sha256(json.dumps(values, ensure_ascii=False).encode("utf-8")).hexdigest()
 
     def already_saved(self) -> bool:
@@ -178,6 +185,9 @@ def _date(cell, name, row_number):
 
 
 def load_pricing(path: Path, limit: int | None = None, *, format_name=PRICING_FORMAT) -> list[PricingItem]:
+    if format_name == ZPDA_FORMAT:
+        from app.zpda_pricing_reader import load_zpda
+        return load_zpda(path, limit=limit)
     if format_name in {ZPL3_FORMAT, ZPL3_MFB_FORMAT}:
         from app.zpl3_pricing_reader import load_zpl3
         return load_zpl3(path, limit=limit, format_name=format_name)

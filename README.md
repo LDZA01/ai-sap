@@ -256,6 +256,35 @@ halts the task and pauses the queue. Login failures and failures persisting resu
 also stop processing. ME12/MM02/BOM error policies are unchanged.
 Results use `_me15_result.xlsx`.
 
+### Sales Pricing — ZPDA Customer / Agent / Material (VK11)
+
+Select **ZPDA – Customer / Agent / Material** and download its template.
+Only the `ZPDA` sheet is read: `/nVK11` at B2, `ZPDA` at B3,
+Customer No. at B4, Agent at B5. Both header values are required.
+Row 10 contains `Material`, `Amount`, `Valid From`, `Valid To`; data starts
+at row 11. Codes should be text. Formulas and Excel errors are rejected;
+macros are never executed. Amount 5 means a 5% discount: enter a nonnegative
+number, and SAP supplies the minus sign and percentage calculation defaults.
+
+The runner selects the exact `Customer/Agent/Material` radio label, fills
+Customer and Agent, validates table pages, then saves once after checking all
+retained material/date keys, amounts, `%` units, calculation type A and headers.
+Missing materials are reported individually and removed in place; remaining
+rows continue without restarting entry. Other validation errors block the
+unsaved batch. Duplicate material keys must use separate tasks, including
+nonoverlapping dates, because QAS locks the key within one entry session.
+Known overlap dialogs use the existing authorised confirmation; uncertain
+Save outcomes require review and are never automatically replayed.
+Results download as `zpda_result.xlsx`; unchanged Success rows are skipped,
+Error rows can retry, and changing Customer/Agent invalidates the fingerprint.
+
+Verification: ZPDA tests cover input validation, templates, API/queue, 60-row
+sorted paging, missing-material recovery, Stop, readback checks, Save dialogs,
+result reupload and source preservation. Isolated QAS tests checked the original
+8 rows, reversed order, an inserted nonexistent material, Stop, and the repeated
+key lock. All live tests discarded the entries and issued zero Save commands;
+actual business persistence was not tested.
+
 ### Sales Pricing — ZPDI Price Group / Customer Group (VK11)
 
 Select **ZPDI – Price Grp / Cust.Group / Prd.Type / Prd.Cat / Emission / Color.Grp**.

@@ -8,6 +8,7 @@
   const activeStates = new Set(['queued', 'running', 'stopping']);
   formats.zp02 = 'ZP02 – Customer / Your Reference / Material · VK11';
   formats.zpd6 = 'ZPD6 – Customer / Your Reference · VK11';
+  formats.zpda = 'ZPDA – Customer / Agent / Material · VK11';
   formats.zpdi = 'ZPDI – Price Grp / Cust.Group / Prd.Type / Prd.Cat / Emission / Color.Grp · VK11';
   formats.zpl1 = 'ZPL1 – HPL-Prd.Type / Plate / Thickness / Width(Ft) / Length(Ft) / ColorGrp · VK11';
   formats.zpl1_mfb = 'ZPL1 – Prd.Type / Prd.Cat / Emission / Thickness / W.(FT) / L.(FT) / Col.Grp · VK11';
@@ -203,13 +204,16 @@
         const mfb = selected.value === 'zpl3_mfb';
         const zpl1mfb = selected.value === 'zpl1_mfb';
         const zpdi = selected.value === 'zpdi';
-        const pricingFormat = zpdi ? 'zpdi' : zpl1mfb ? 'zpl1_mfb' : mfb ? 'zpl3_mfb' : zpl3 ? 'zpl3' : zpl1 ? 'zpl1' : zpd6 ? 'zpd6' : 'zp02';
+        const zpda = selected.value === 'zpda';
+        const pricingFormat = zpda ? 'zpda' : zpdi ? 'zpdi' : zpl1mfb ? 'zpl1_mfb' : mfb ? 'zpl3_mfb' : zpl3 ? 'zpl3' : zpl1 ? 'zpl1' : zpd6 ? 'zpd6' : 'zp02';
         const pricingLabel = zpl1mfb ? 'ZPL1 MFB' : mfb ? 'ZPL3 MFB' : pricingFormat.toUpperCase();
         document.getElementById('pricing-file-label').textContent = pricingLabel + ' Excel';
         const template = document.getElementById('pricing-template-download');
         template.href = '/api/templates/' + pricingFormat;
         template.textContent = '↓ ดาวน์โหลด Template · ' + pricingLabel;
-        document.getElementById('pricing-layout-guide').textContent = zpdi
+        document.getElementById('pricing-layout-guide').textContent = zpda
+          ? 'ชีต ZPDA · Customer B4 / Agent B5 จำเป็น · ข้อมูลเริ่มแถว 11 · Amount 5 = ส่วนลด 5% (SAP ใส่เครื่องหมายลบให้)'
+          : zpdi
           ? 'ชีต ZPDI · คีย์ 6 ช่อง · ข้อมูลเริ่มแถว 11 · Amount 30 = ส่วนลด 30% (SAP ใส่เครื่องหมายลบให้)'
           : zpl1mfb
           ? 'ชีต ZPL1 · คีย์ 7 ช่อง · THB / 1 PC · ไม่ใช้ Customer/Ref/Special · ข้อมูลเริ่มแถว 11'
