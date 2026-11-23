@@ -1,6 +1,7 @@
 """SAP profiles for MIRO using the Worker account's Windows credential vault."""
 
 from getpass import getpass, GetPassWarning
+import logging
 from pathlib import Path
 import re
 import sys
@@ -55,7 +56,8 @@ def read_password(profile):
         saved = win32cred.CredRead(credential_name(profile), win32cred.CRED_TYPE_GENERIC)
         if saved['UserName'].upper() != profile['username']:
             raise ValueError
-        password = saved['CredentialBlob'].decode('utf-16-le')
+        value = saved['CredentialBlob']
+        password = value if isinstance(value, str) else value.decode('utf-16-le')
         if not password:
             raise ValueError
         return password
@@ -70,9 +72,11 @@ def save_password(profile, password):
         raise ValueError('รหัสผ่าน SAP ไม่ถูกต้อง')
     try:
         win32cred.CredWrite({'Type': win32cred.CRED_TYPE_GENERIC, 'TargetName': credential_name(profile),
-                            'UserName': profile['username'], 'CredentialBlob': password.encode('utf-16-le'),
+                            'UserName': profile['username'], 'CredentialBlob': password,
                             'Persist': win32cred.CRED_PERSIST_LOCAL_MACHINE, 'Flags': 0})
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning('MIRO credential save failed (%s, WinError=%s)',
+                                            type(exc).__name__, getattr(exc, 'winerror', None))
         raise ValueError('Windows Credential Manager บันทึกรหัสผ่านไม่สำเร็จ') from None
 
 

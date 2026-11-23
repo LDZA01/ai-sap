@@ -21,6 +21,7 @@ from app.task_queue import TaskQueue
 from app.task_store import TaskStore
 from app.miro.flow import DevMiroOutcome
 from app.miro.posting import MiroPostUnconfirmed
+from app.miro.profiles import read_password, save_password
 from app.miro.workbook import HEADERS, parse_workbook
 from test_task_queue import asgi_request, fake_result, make_task, wait_for, workbook_bytes
 
@@ -177,6 +178,19 @@ class MiroQueueTests(unittest.TestCase):
             wait_for(lambda: self.queue.store.get(task['id'])['state'] == 'failed')
             sap.assert_not_called()
         self.assertEqual(self.workbook.read_bytes(), b'replacement report')
+
+
+@unittest.skipUnless(sys.platform == 'win32', 'Windows Credential Manager uses pywin32')
+class MiroCredentialTests(unittest.TestCase):
+    def test_saves_unicode_and_reads_the_windows_credential(self):
+        profile = {**PROFILE, 'id': uuid4().hex, 'credential_mode': 'windows_credential_manager'}
+        password = 'รหัสทดสอบ-234'
+        with patch('win32cred.CredWrite') as write, patch('win32cred.CredRead') as read:
+            save_password(profile, password)
+            self.assertEqual(write.call_args.args[0]['CredentialBlob'], password)
+            for blob in (password.encode('utf-16-le'), password):
+                read.return_value = {'UserName': profile['username'], 'CredentialBlob': blob}
+                self.assertEqual(read_password(profile), password)
 
 
 class MiroHistoryTests(unittest.TestCase):
