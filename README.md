@@ -305,9 +305,25 @@ When the fast-entry viewport is full, Enter validates its entries (without savin
 then the runner scrolls the table and reacquires it. It uses the actual scroll offset
 and visible row count, checks material read-back, and refuses to overwrite a nonempty
 target row or write to an unreachable row. It does not exit/reopen VK11 between entries.
+SAP may sort the whole table by Material after Enter. Read-back therefore compares
+Material/validity-period counts independently of Excel order; the final check scans every retained row
+across all pages before Save and rejects missing, unexpected or duplicated materials.
 After the last entry is validated, the runner sends one Save. Success requires status S
 with no pending popup. During preparation the card message displays the entry count;
-row outcomes/progress become final only after the shared Save outcome. After Save, the exact
+Success becomes final only after the shared Save outcome. If Enter returns SAP error
+`VK 056` (Material does not exist), the runner reads the Material from the SAP message
+parameter and locates that Material and its exact validity periods in the current viewport.
+It clears row selection locally, selects only the matched unsaved rows, verifies selection,
+persists their Error on the web and in the result workbook, and presses **Delete Row**
+(`wnd[0]/usr/btnFCODE_ENTF`). It then handles the next validation result in the same table.
+SAP can retain the old viewport while another invalid row is reported; each next selection
+is matched against the remaining input keys before deletion. There is no transaction reset
+or replay of valid rows. Later input rows with the same missing Material are reported as
+Error without entering them again. Deleting invalid rows compacts the table, so the next
+entry is appended after the retained row count. The final check verifies every retained
+Material/validity key before Save. Unverifiable keys/selection, a failed delete or unexpected
+dialog stops the unsaved batch. All valid rows still share one final Save; an all-invalid
+task sends no Save. After Save, the exact
 dialog title `Errors as a Result of Overlapping Validity Periods` is automatically
 confirmed using `wnd[1]/tbar[0]/btn[5]` from the later `vk11_2.vbs` recording,
 as authorised by the user. Save itself uses `wnd[0].sendVKey(11)` from that recording.
@@ -316,10 +332,9 @@ data. Each confirmation is logged with the task's condition keys. The confirmati
 limit scales to at most three per pending material, supporting repeated overlap
 dialogs in one multi-material Save. No second Save is sent. Other dialog titles and unknown
 warnings are not accepted automatically; unrecorded cases need a reviewed rule before
-they can be acknowledged. A pre-save error cancels the unsaved batch: all pending rows
+they can be acknowledged. Other pre-save errors cancel the unsaved batch: remaining rows
 are marked Error with `Batch not saved` and the cause, and a verified reset discards
-the entries. It does not save a partial batch or retry individual rows automatically.
-Any error after Save was attempted marks every pending row Review Required and pauses
+the entries. Any error after Save was attempted marks remaining rows Review Required and pauses
 the queue because the code cannot confirm which records persisted. It never claims
 individual success from a failed batch or replays the create. Fatal SAP loss, failed
 reset or result-persistence failure also stops processing.
@@ -328,7 +343,9 @@ Stop is checked between entries and immediately before the final Save. A stop be
 Save resets/discards the prepared entries and marks the pending batch `Not Saved`
 (counted as skipped and eligible for another run). It does not save partial work on
 Stop. If Save has started, it finishes confirmation and records the outcome first.
-An interrupted Processing row still requires SAP review before retrying.
+Rows already rejected as missing Material retain their original Error through Stop or
+an uncertain Save of the remaining rows. An interrupted Processing row still requires
+SAP review before retrying.
 
 SQLite schema version 4 adds the `pricing` task kind. On an existing database, startup
 creates `data/tasks.sqlite3.pre-pricing.bak` once, then transactionally rebuilds the

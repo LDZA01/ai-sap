@@ -59,6 +59,18 @@ def run_pricing_process(config_path: Path, source_path: Path, base_dir: Path,
         if pending and not stopped:
             runner = None
             outcome, detail = "", ""
+            row_errors = set()
+
+            def reject_material(item, message):
+                nonlocal error
+                if item.row_number in row_errors:
+                    return
+                item.upload_status, item.upload_message, item.saved_fingerprint = "Error", message, ""
+                writer.set_item_status(item)
+                writer.save()
+                row_errors.add(item.row_number)
+                error += 1
+                publish(item, "Error - " + message)
 
             def preparing(item, index, total):
                 item.upload_status = "Processing"
@@ -75,8 +87,11 @@ def run_pricing_process(config_path: Path, source_path: Path, base_dir: Path,
                 sap = SapGuiClient(config.sap, logger)
                 sap.connect()
                 runner = Vk11PricingRunner(sap, logger)
-                message = runner.update_items(pending, stop_event=stop_event, on_preparing=preparing)
-                outcome, detail = "Success", message.message
+                message = runner.update_items(pending, stop_event=stop_event, on_preparing=preparing,
+                                              on_row_error=reject_material)
+                if message is None and len(row_errors) != len(pending):
+                    raise PricingSaveUnconfirmedError("VK11 returned without save confirmation")
+                outcome, detail = "Success", message.message if message else ""
                 if stop_event is not None and stop_event.is_set():
                     stopped = True
             except PricingBatchStopped as exc:
@@ -91,7 +106,7 @@ def run_pricing_process(config_path: Path, source_path: Path, base_dir: Path,
                 uncertain = isinstance(exc, PricingSaveUnconfirmedError)
                 outcome = "Review Required" if uncertain else "Error"
                 detail = str(exc) if uncertain else "Batch not saved: " + str(exc)
-                logger.exception("VK11 task failed; affected rows=%s", len(pending))
+                logger.exception("VK11 task failed; affected rows=%s", len(pending) - len(row_errors))
                 if sap is not None and config.runtime.screenshot_on_error:
                     sap.screenshot(log_dir / "vk11_batch_error.bmp")
                 if uncertain or _is_fatal_sap_error(exc) or runner is None:
@@ -103,13 +118,14 @@ def run_pricing_process(config_path: Path, source_path: Path, base_dir: Path,
                         logger.exception("Could not discard VK11 entries after batch error")
                         halted, reason = True, f"Reset VK11 ไม่สำเร็จ: {reset_exc}"
 
-            for item in pending:
+            affected = [item for item in pending if item.row_number not in row_errors]
+            for item in affected:
                 item.upload_status, item.upload_message = outcome, detail
                 item.saved_fingerprint = item.fingerprint() if outcome == "Success" else ""
                 writer.set_item_status(item)
             # Persist all outcomes together, then publish confirmed per-row results.
             writer.save()
-            for item in pending:
+            for item in affected:
                 if outcome == "Success":
                     success += 1
                 elif outcome == "Not Saved":
