@@ -1,6 +1,7 @@
 """ZPL3 HPL/MFB layouts, using saved formula results from the selected sheet."""
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 
 from openpyxl import load_workbook
 
@@ -25,11 +26,32 @@ MFB_COLUMNS.update({"Prd.cat": 7, "emission": 8})
 MFB_KEY_HEADERS = ("Prd.type", "Prd.cat", "emission", "thickness", "width", "length", "color group", "special")
 
 
+def _compact_layout(sheet):
+    # Original helper columns may also have Prd.type at A3; F3 identifies
+    # their actual SAP input area and takes precedence over that helper label.
+    return (_text(sheet.cell(3, 1).value).casefold() == "prd.type"
+            and _text(sheet.cell(3, 6).value).casefold() != "prd.type")
+
+
 def zpl3_columns(sheet, format_name=ZPL3_FORMAT):
     mfb = format_name == ZPL3_MFB_FORMAT
     input_columns = MFB_COLUMNS if mfb else ZPL3_COLUMNS
     required = (*MFB_KEY_HEADERS, "amount", "valid from", "valid to") if mfb else REQUIRED_HEADERS
     header = next(sheet.iter_rows(min_row=3, max_row=3, max_col=max(24, sheet.max_column)))
+    if _compact_layout(sheet):
+        # Download templates start at A; original XLSM layouts still use F:X.
+        names = {name.casefold(): name for name in (*input_columns, *OUTPUT_HEADERS)}
+        columns = {}
+        for index, cell in enumerate(header, 1):
+            name = names.get(_text(cell.value).casefold())
+            if name:
+                if name in columns:
+                    raise ValueError(f"Duplicate ZPL3 header: {name}")
+                columns[name] = index
+        missing = [name for name in required if name not in columns]
+        if missing:
+            raise ValueError("ZPL3 row 3 requires headers: " + ", ".join(missing))
+        return columns
     for name in required:
         column = input_columns[name]
         if _text(header[column-1].value).casefold() != name.casefold():
@@ -62,20 +84,23 @@ def load_zpl3(path: Path, limit: int | None = None, *, format_name=ZPL3_FORMAT) 
             mfb = format_name == ZPL3_MFB_FORMAT
             source, sheet = _sheet(formulas, format_name), _sheet(values, format_name)
             input_columns = MFB_COLUMNS if mfb else ZPL3_COLUMNS
+            columns = zpl3_columns(source, format_name)
+            compact = _compact_layout(source)
+            input_columns = {name: columns[name] for name in input_columns if name in columns}
             required = (*MFB_KEY_HEADERS[:-1], "amount", "valid from", "valid to") if mfb else REQUIRED_HEADERS
             key_fields = MFB_KEYS if mfb else ZPL1_KEYS
             key_headers = MFB_KEY_HEADERS if mfb else KEY_HEADERS
             customer = reference = ""
             if mfb:
-                raw_header = list(source.iter_rows(max_row=2, min_col=6, max_col=7))
-                saved_header = list(sheet.iter_rows(max_row=2, min_col=6, max_col=7))
+                first = 1 if compact else 6
+                raw_header = list(source.iter_rows(max_row=2, min_col=first, max_col=first+1))
+                saved_header = list(sheet.iter_rows(max_row=2, min_col=first, max_col=first+1))
                 for index, label in enumerate(("Customer", "Ref")):
                     cell = saved_header[index][1]
                     if (_text(raw_header[index][0].value).casefold() != label.casefold()
                             or cell.data_type == "e" or isinstance(cell.value, bool) or not _text(cell.value)):
-                        raise ValueError(f"ZPL3 adjust MFB requires {label} at G{index+1}; recalculate and Save or Paste Values")
+                        raise ValueError(f"ZPL3 adjust MFB requires {label} at {'B' if compact else 'G'}{index+1}; recalculate and Save or Paste Values")
                 customer, reference = (_identifier(row[1]) for row in saved_header)
-            columns = zpl3_columns(source, format_name)
             maximum = max(columns.values())
             items, periods = [], {}
             for row_number, (raw, row) in enumerate(zip(
@@ -86,12 +111,14 @@ def load_zpl3(path: Path, limit: int | None = None, *, format_name=ZPL3_FORMAT) 
                     continue
                 # Unfilled original template rows have VLOOKUP errors and defaults,
                 # but no helper input or price. Never skip a partially entered record.
-                if (mfb and not any(_text(c.value) for c in raw[:4]) and not _text(raw[16].value)
+                if (mfb and not compact and not any(_text(c.value) for c in raw[:4]) and not _text(raw[16].value)
                         and not _text(raw[15].value)
                         and all(not _text(raw[j].value) or (raw[j].data_type == "f" and
                             (row[j].value is None or row[j].data_type == "e")) for j in range(5,9))):
                     continue
                 cells = {name: row[column-1] for name, column in columns.items()}
+                for name in ("HPL PF Grade", "special", "Currency", "Per", "UoM", "Calculation Type"):
+                    cells.setdefault(name, SimpleNamespace(value=None, data_type="n", number_format="General"))
                 for name, column in input_columns.items():
                     cell = cells[name]
                     if raw[column-1].data_type == "f" and cell.value is None:
@@ -155,13 +182,16 @@ def freeze_zpl3_inputs(source: Path, sheet, format_name=ZPL3_FORMAT):
     book = load_workbook(source, read_only=True, data_only=True, keep_links=False)
     try:
         cached = _sheet(book, format_name)
-        input_columns = MFB_COLUMNS if format_name == ZPL3_MFB_FORMAT else ZPL3_COLUMNS
+        columns = zpl3_columns(sheet, format_name)
+        names = MFB_COLUMNS if format_name == ZPL3_MFB_FORMAT else ZPL3_COLUMNS
+        input_columns = {name: columns[name] for name in names if name in columns}
         if format_name == ZPL3_MFB_FORMAT:
-            for coordinate in ("G1", "G2"):
+            letter = "B" if _compact_layout(sheet) else "G"
+            for coordinate in (f"{letter}1", f"{letter}2"):
                 if sheet[coordinate].data_type == "f" and cached[coordinate].value is not None and cached[coordinate].data_type != "e":
                     sheet[coordinate].value = cached[coordinate].value
                     sheet[coordinate].data_type = cached[coordinate].data_type
-        for row_number, row in enumerate(cached.iter_rows(min_row=4, max_col=24), 4):
+        for row_number, row in enumerate(cached.iter_rows(min_row=4, max_col=max(input_columns.values())), 4):
             for column in input_columns.values():
                 target, value = sheet.cell(row_number, column), row[column-1]
                 if target.data_type == "f" and value.value is not None and value.data_type != "e" and not isinstance(value.value, bool):
