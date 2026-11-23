@@ -256,6 +256,30 @@ halts the task and pauses the queue. Login failures and failures persisting resu
 also stop processing. ME12/MM02/BOM error policies are unchanged.
 Results use `_me15_result.xlsx`.
 
+### Sales Pricing — ZPL1 HPL Price List (VK11)
+
+Select **ZPL1 – HPL Price List** and download its template, or upload the original
+`.xlsm` layout. The `ZPL1` sheet has `/nVK11` at B2, `ZPL1` at B3, headers on row 10
+and data starting at row 11. These header values are validated as metadata;
+workbook macros and arbitrary transaction commands are never executed.
+
+Required columns: `Product Type`, `HPL Plate`, `HPL Thickness`, `HPL Width (Ft.)`,
+`HPL Length (Ft.)`, `HPL Color Grp`, `Condition Amount`, `Condition currency`,
+`Valid From`, `Valid To`. Width/length must be positive numbers; amount is >= 0.
+The runner writes a fixed price basis of **1 PC**, matching the supplied macro.
+Blank rows are skipped; dates and overlapping periods are checked per complete
+six-field HPL key. Codes have surrounding whitespace (including NBSP) trimmed.
+
+The exact key combination is
+`HPL-Prd.Type/Plate/Thickness/Width(Ft)/Length(Ft)/ColorGrp`.
+The shared VK11 runner fills across actual visible table pages, validates all six
+key fields and dates after SAP sorting, and issues one final Save. It does not use
+either macro's numeric radio position or Save-every-30-rows logic. Recognised
+overlap dialogs follow the existing replacement policy; unknown errors stop the
+unsaved batch. Output is `zpl1_result.xlsx`, with HPL keys shown in task results.
+Reupload/review rules are the same as other pricing formats. ZP02 and ZPD6
+fingerprints retain their existing formats.
+
 ### Sales Pricing — ZPD6 Customer / Reference (VK11)
 
 Select **ZPD6 – Customer / Reference** in the Sales Pricing tab. Download its template

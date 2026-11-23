@@ -5,7 +5,7 @@ from threading import Event
 
 from app.characteristic_process import _is_fatal_sap_error, _notify, read_logon_config
 from app.models import RunResult
-from app.pricing_reader import PricingStatusWriter, load_pricing, PRICING_FORMAT, ZPD6_FORMAT
+from app.pricing_reader import PricingStatusWriter, load_pricing, PRICING_FORMAT
 from app.runner import close_logger, setup_logger
 from app.sap_gui import SapGuiClient
 from app.vk11_pricing_runner import PricingBatchStopped, PricingSaveUnconfirmedError, Vk11PricingRunner
@@ -35,7 +35,7 @@ def run_pricing_process(config_path: Path, source_path: Path, base_dir: Path,
         _notify(progress_callback, {"type": "start", "total": len(items), "format": format_name})
 
         def identifier(item):
-            return item.reference if format_name == ZPD6_FORMAT else item.material
+            return item.display_identifier
 
         def publish(item, status):
             logger.info("VK11 row=%s identifier=%s result=%s", item.row_number, identifier(item), status)
