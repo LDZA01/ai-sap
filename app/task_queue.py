@@ -175,7 +175,7 @@ class TaskQueue:
                 return run_pricing_process(
                     directory / "config.xlsx", directory / "source.xlsx", directory,
                     stop_event=stop, row_limit=task["row_limit"],
-                    progress_callback=progress, artifact_dir=directory,
+                    progress_callback=progress, artifact_dir=directory, format_name=task["format_name"],
                 )
             if task["kind"] == "mm02":
                 if task["format_name"] == MIN_MAX_STOCK_FORMAT:

@@ -1,10 +1,10 @@
-"""VK11 ZP02: fill one task across table pages, then issue one Save."""
+"""VK11 pricing: fill one task across table pages, then issue one Save."""
 from __future__ import annotations
 
 import time
 from collections import Counter
 
-from app.pricing_reader import PricingItem
+from app.pricing_reader import PricingItem, PRICING_FORMAT, ZPD6_FORMAT, PRICING_FORMATS
 from app.sap_gui import SapGuiClient, SapMessage
 
 TABLE_ID = "wnd[0]/usr/tblSAPMV13ATCTRL_FAST_ENTRY"
@@ -20,6 +20,14 @@ VALUE_IDS = {
     "currency": "ctxtKONP-KONWA[5,{row}]",
     "per": "txtKONP-KPEIN[6,{row}]",
     "uom": "ctxtKONP-KMEIN[7,{row}]",
+    "valid_from": "ctxtRV13A-DATAB[10,{row}]",
+    "valid_to": "ctxtRV13A-DATBI[11,{row}]",
+}
+ZPD6_VALUE_IDS = {
+    "reference": "txtKOMG-IHREZ_E[0,{row}]",
+    "processing_status": "ctxtKOMG-KBSTAT[3,{row}]",
+    "amount": "txtKONP-KBETR[4,{row}]",
+    "unit": "ctxtKONP-KONWA[5,{row}]",
     "valid_from": "ctxtRV13A-DATAB[10,{row}]",
     "valid_to": "ctxtRV13A-DATBI[11,{row}]",
 }
@@ -44,8 +52,24 @@ class PricingBatchStopped(RuntimeError):
 
 
 class Vk11PricingRunner:
-    def __init__(self, sap: SapGuiClient, log):
+    def __init__(self, sap: SapGuiClient, log, *, format_name=PRICING_FORMAT):
+        if format_name not in PRICING_FORMATS:
+            raise ValueError(f"Unsupported pricing format: {format_name}")
         self.sap, self.log = sap, log
+        self.format_name = format_name
+        self.condition_type = format_name.upper()
+        self.identity = "reference" if format_name == ZPD6_FORMAT else "material"
+        self.value_ids = ZPD6_VALUE_IDS if format_name == ZPD6_FORMAT else VALUE_IDS
+        self.key_combination = "Customer/Your Reference" if format_name == ZPD6_FORMAT else KEY_COMBINATION
+
+    def _headers(self, item):
+        fields = [(CUSTOMER_ID, item.customer)]
+        if self.format_name == PRICING_FORMAT:
+            fields.append((REFERENCE_ID, item.reference))
+        return fields
+
+    def _identity_key(self, value):
+        return self._code_key(value, numeric_padding=self.identity == "material")
 
     def _no_dialog(self, stage):
         if self.sap.session.findById("wnd[1]", False) is not None:
@@ -54,7 +78,7 @@ class Vk11PricingRunner:
     def _status(self, stage, *, allow_warning=False, missing_materials=()) -> SapMessage:
         message = self.sap.status_bar()
         self.log.info("VK11 stage=%s type=%s id=%s message=%s", stage, message.status, message.result, message.message)
-        if missing_materials and message.status == "E" and message.result.strip() == "VK":
+        if self.identity == "material" and missing_materials and message.status == "E" and message.result.strip() == "VK":
             bar = self.sap.session.findById("wnd[0]/sbar")
             if str(bar.MessageNumber).strip().zfill(3) == "056":
                 material = str(bar.MessageParameter(0) or "").strip()
@@ -88,13 +112,13 @@ class Vk11PricingRunner:
         while pending:
             control = pending.pop()
             if control.Type == "GuiRadioButton":
-                if "".join(control.Text.split()).casefold() == "".join(KEY_COMBINATION.split()).casefold():
+                if "".join(control.Text.split()).casefold() == "".join(self.key_combination.split()).casefold():
                     matches.append(control)
             if getattr(control, "ContainerType", False):
                 children = control.Children
                 pending.extend(children(index) for index in range(children.Count))
         if len(matches) != 1:
-            raise PricingRowError(f"Expected exactly one Key Combination: {KEY_COMBINATION}; found {len(matches)}")
+            raise PricingRowError(f"Expected exactly one Key Combination: {self.key_combination}; found {len(matches)}")
         matches[0].Select()
         if not matches[0].Selected:
             raise PricingRowError("VK11 Key Combination was not selected")
@@ -143,9 +167,9 @@ class Vk11PricingRunner:
         time.sleep(0.3)
         while True:
             self._check_stop(stop_event)
-            self._no_dialog("Validate ZP02")
+            self._no_dialog("Validate " + self.condition_type)
             try:
-                self._status("Validate ZP02", missing_materials=items)
+                self._status("Validate " + self.condition_type, missing_materials=items)
                 break
             except PricingMaterialNotFoundError as exc:
                 if on_row_error is None:
@@ -154,19 +178,19 @@ class Vk11PricingRunner:
                 rejected[self._code_key(exc.material)] = str(exc)
                 # Delete Row itself validates the next row. Read its result before
                 # sending another command; SAP may still display the old viewport.
-        for path, value in ((CUSTOMER_ID, header.customer), (REFERENCE_ID, header.reference)):
+        for path, value in self._headers(header):
             if not self._same_code(session.findById(path).Text, value, numeric_padding=path != REFERENCE_ID):
                 raise PricingRowError("VK11 validated header differs from this task; nothing saved")
         self._verify_materials(items, len(items), scan_all=complete)
 
     def _item_key(self, item):
-        return self._code_key(item.material), item.valid_from, item.valid_to
+        return self._identity_key(getattr(item, self.identity)), item.valid_from, item.valid_to
 
     def _row_key(self, visible):
         session = self.sap.session
-        values = [session.findById(TABLE_ID + "/" + VALUE_IDS[name].format(row=visible)).Text.strip()
-                  for name in ("material", "valid_from", "valid_to")]
-        return self._code_key(values[0]), values[1], values[2]
+        values = [session.findById(TABLE_ID + "/" + self.value_ids[name].format(row=visible)).Text.strip()
+                  for name in (self.identity, "valid_from", "valid_to")]
+        return self._identity_key(values[0]), values[1], values[2]
 
     def _delete_missing_rows(self, items, error, on_row_error, stop_event):
         session = self.sap.session
@@ -225,7 +249,7 @@ class Vk11PricingRunner:
         if unexpected or missing:
             self.log.error("VK11 material verification entered=%s scanned=%s missing=%s unexpected=%s",
                            entered, sum(actual.values()), dict(missing), dict(unexpected))
-            raise PricingRowError("VK11 material verification failed before Save: "
+            raise PricingRowError(f"VK11 {self.identity} verification failed before Save: "
                                   f"missing={dict(missing)}, unexpected={dict(unexpected)}; nothing saved")
         self.log.info("VK11 stage=verify_materials entered=%s scanned=%s complete=%s",
                       entered, sum(actual.values()), scan_all)
@@ -245,9 +269,11 @@ class Vk11PricingRunner:
     def update_items(self, items: list[PricingItem], *, stop_event=None, on_preparing=None,
                      on_row_error=None) -> SapMessage | None:
         if not items:
-            raise PricingRowError("No ZP02 entries to save")
+            raise PricingRowError("No pricing entries to save")
         item = items[0]
-        if any((entry.customer, entry.reference) != (item.customer, item.reference) for entry in items):
+        if any(entry.format_name != self.format_name for entry in items):
+            raise PricingRowError("Pricing entries do not match the selected condition type")
+        if any(self._headers(entry) != self._headers(item) for entry in items):
             raise PricingRowError("One VK11 task must use one Customer/Reference")
         remaining = self._prepare_items(items, stop_event=stop_event, on_preparing=on_preparing,
                                         on_row_error=on_row_error)
@@ -260,7 +286,7 @@ class Vk11PricingRunner:
             session.findById("wnd[0]").sendVKey(11)
             time.sleep(0.5)
             self._confirm_overlap_dialogs(remaining)
-            message = self._status("Save ZP02", allow_warning=True)
+            message = self._status("Save " + self.condition_type, allow_warning=True)
             if message.status != "S":
                 raise PricingSaveUnconfirmedError("VK11 save was not confirmed: " + (message.message or "no success message"))
             return message
@@ -276,12 +302,12 @@ class Vk11PricingRunner:
                       item.customer, item.reference, len(items))
         self.reset_to_vk11()
         session = self.sap.session
-        session.findById(CONDITION_ID).Text = "ZP02"
+        session.findById(CONDITION_ID).Text = self.condition_type
         session.findById("wnd[0]").sendVKey(0)
-        self._status("Open ZP02")
+        self._status("Open " + self.condition_type)
         self._select_key_combination()
-        self._no_dialog("Open ZP02 fast entry")
-        for path, value in ((CUSTOMER_ID, item.customer), (REFERENCE_ID, item.reference)):
+        self._no_dialog("Open " + self.condition_type + " fast entry")
+        for path, value in self._headers(item):
             field = session.findById(path)
             if not field.Changeable:
                 raise PricingRowError(f"VK11 input is not editable: {path}")
@@ -308,14 +334,20 @@ class Vk11PricingRunner:
             if on_preparing is not None:
                 on_preparing(entry, index, len(items))
             self._check_stop(stop_event)
-            material = session.findById(TABLE_ID + "/" + VALUE_IDS["material"].format(row=visible))
+            material = session.findById(TABLE_ID + "/" + self.value_ids[self.identity].format(row=visible))
             if material.Text.strip():
                 raise PricingRowError(f"VK11 target row is not empty at Excel row {entry.row_number}; nothing saved")
-            for name, suffix in VALUE_IDS.items():
+            for name, suffix in self.value_ids.items():
+                if name == "processing_status" and not entry.processing_status:
+                    continue
                 field = session.findById(TABLE_ID + "/" + suffix.format(row=visible))
                 if not field.Changeable:
                     raise PricingRowError(f"Excel row {entry.row_number}: VK11 input is not editable: {name}")
-                field.Text = getattr(entry, name)
+                value = getattr(entry, name)
+                maximum = getattr(field, "MaxLength", None) if self.format_name == ZPD6_FORMAT else None
+                if maximum and len(value) > int(maximum):
+                    raise PricingRowError(f"Excel row {entry.row_number}: {name} exceeds SAP field length {maximum}; nothing saved")
+                field.Text = value
             prepared.append(entry)
             self.log.info("VK11 Excel row=%s material=%s table_row=%s stage=prepared_not_saved",
                           entry.row_number, entry.material, absolute + 1)

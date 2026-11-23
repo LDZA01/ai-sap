@@ -15,7 +15,7 @@ from app.info_record_reader import INFO_RECORD_FORMAT, REQUIRED_HEADERS as INFO_
 from app.info_record_flag_reader import INFO_RECORD_FLAG_FORMAT
 from app.info_record_flag_actions import FLAG_RESULT_HEADERS
 from app.min_max_stock_reader import MIN_MAX_STOCK_FORMAT, REQUIRED_HEADERS as STOCK_HEADERS
-from app.pricing_reader import PRICING_FORMAT, SHEET_NAME as PRICING_SHEET
+from app.pricing_reader import PRICING_FORMAT, ZPD6_FORMAT, PRICING_SHEETS
 
 
 @dataclass(frozen=True)
@@ -53,6 +53,21 @@ def _characteristic(title: str, format_name: str, example: str, guidance: str) -
 
 
 TEMPLATES = {
+    ZPD6_FORMAT: InputTemplate(
+        "ZPD6 – Customer / Reference", "Template_ZPD6_Upload.xlsx",
+        "Customer ที่ B1 จำเป็น · ข้อมูลเริ่มแถว 4 · amount เป็นเปอร์เซ็นต์ เช่น 5 = 5% · กรอกครบแล้ว Save รวม",
+        {
+            "Ref.": Column("690513-AT-01", "Your Reference ของแต่ละรายการ; เก็บเป็น Text"),
+            "Proc. Stat": Column("", "เว้นว่างเพื่อใช้ค่าเริ่มต้นของ SAP หรือระบุรหัส Processing Status", required=False, purpose="update"),
+            "amount": Column(5, "ตัวเลขตั้งแต่ 0 เช่น 5 หมายถึง 5%; ไม่ใช้รูปแบบเปอร์เซ็นต์ใน Excel", "number", purpose="update"),
+            "unit": Column("%", "เว้นว่างหรือกรอก %; ระบบใช้หน่วยเปอร์เซ็นต์", required=False, purpose="update"),
+            "valid from": Column("13.05.2026", "วันเริ่ม DD.MM.YYYY หรือวันที่ Excel", purpose="update"),
+            "valid to": Column("31.12.2026", "วันสิ้นสุดต้องไม่ก่อนวันเริ่ม; Reference เดียวกันต้องไม่มีช่วงวันทับกันในไฟล์", purpose="update"),
+            "Upload Status": Column("", "ผลรันจากระบบ; เว้นว่าง", "output", False),
+            "Upload Message": Column("", "ข้อความผลจาก SAP; ระบบกรอกให้", "output", False),
+            "Upload Fingerprint": Column("", "ระบบใช้ตรวจ Success เมื่อรันซ้ำ; ห้ามแก้", "output", False),
+        },
+    ),
     PRICING_FORMAT: InputTemplate(
         "ZP02 – Export Price", "Template_ZP02_Upload.xlsx",
         "Customer ที่ B1 และ Reference ที่ B2 จำเป็น · ข้อมูลเริ่มแถว 4 · กรอกครบแล้ว Save ครั้งเดียว · Upload Status เป็นผลจากระบบ ห้ามแก้โดยไม่ตรวจ SAP",
@@ -268,11 +283,12 @@ def build_template(format_name: str) -> bytes:
         guide.row_dimensions[1].height = 18
         guide.row_dimensions[10].height = 8
         guide.freeze_panes = "A12"
-        if format_name == PRICING_FORMAT:
+        if format_name in PRICING_SHEETS:
             data.insert_rows(1, 2)
-            data.title = PRICING_SHEET
+            data.title = PRICING_SHEETS[format_name]
             data.freeze_panes = "A4"
-            for row_number, name in ((1, "Customer"), (2, "Reference")):
+            headers = ((1, "Customer"), (2, "Reference")) if format_name == PRICING_FORMAT else ((1, "Customer"),)
+            for row_number, name in headers:
                 data.cell(row_number, 1, name)
                 for column in (1, 2):
                     cell = data.cell(row_number, column)
@@ -280,11 +296,15 @@ def build_template(format_name: str) -> bytes:
                     cell.number_format = "@"
                     cell.fill = PatternFill("solid", fgColor="D9D9D9" if column == 1 else "FFFFFF")
             guide["B2"] = "กรอก Customer ที่ B1 และ Reference ที่ B2 ในชีต ZP02_Upload; ข้อมูลเริ่มแถว 4"
+            if format_name == ZPD6_FORMAT:
+                guide["B2"] = "กรอก Customer ที่ B1 ในชีต ZPD6 - Cust - Ref; Reference อยู่แต่ละแถว เริ่มแถว 4"
             guide["B5"] = "รับ .xlsx และ .xlsm เฉพาะข้อมูล; ระบบไม่รัน Macro และดาวน์โหลดผลเป็น .xlsx"
             for name, example, guidance in (
                 ("Customer (B1)", "301955", "รหัส Customer ตาม SAP; เก็บเป็น Text"),
                 ("Reference (B2)", "RP20261002", "Your Reference สำหรับทุกรายการในไฟล์"),
             ):
+                if format_name == ZPD6_FORMAT and name == "Reference (B2)":
+                    continue
                 guide.append([name, "ค้นหา / ระบุรายการ", "จำเป็น", example, guidance])
                 for cell in guide[guide.max_row]:
                     cell.font = Font(name="Calibri", size=11)

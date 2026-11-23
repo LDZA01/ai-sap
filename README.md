@@ -256,6 +256,28 @@ halts the task and pauses the queue. Login failures and failures persisting resu
 also stop processing. ME12/MM02/BOM error policies are unchanged.
 Results use `_me15_result.xlsx`.
 
+### Sales Pricing — ZPD6 Customer / Reference (VK11)
+
+Select **ZPD6 – Customer / Reference** in the Sales Pricing tab. Download its template
+or upload the original `.xlsm` workbook (macros are never executed):
+
+- Sheet `ZPD6 - Cust - Ref`: Customer label in A1, Customer code in B1.
+- Headers on row 3; details start at row 4.
+- Required values: `Ref.`, `amount`, `valid from`, `valid to`.
+- Optional: `Proc. Stat` (blank retains SAP default), `unit` (blank or `%`).
+- Amount `5` means **5%**, not Excel percentage formatting. Reference is per row;
+  no Material or header Reference is required. Overlapping periods for the same
+  Reference within one file are rejected before queueing.
+
+The shared VK11 runner selects the exact **Customer/Your Reference** radio label,
+fills Customer once, and enters References and percentages across table pages.
+It verifies Reference/date keys after SAP sorting, then issues one final Save.
+The existing recognised overlap-confirmation policy, Stop behavior and review
+guards apply. Other SAP errors stop the unsaved batch; they are not treated as
+missing Materials. Results display Reference and download as `zpd6_result.xlsx`.
+Unchanged successful rows are skipped on reupload; changed successes or uncertain
+results require SAP review. ZP02 input layout and fingerprints remain compatible.
+
 ### Sales Pricing — ZP02 Export Price (VK11)
 
 Open the **Sales Pricing** tab (`#pricing`). Pricing Format lists three ZP02 key combinations:

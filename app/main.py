@@ -24,7 +24,7 @@ from app.info_record_flag_reader import INFO_RECORD_FLAG_FORMAT, load_info_recor
 from app.info_record_flag_actions import FlagActions
 from app.input_templates import TEMPLATES, build_logon_template, build_template, template_specs
 from app.min_max_stock_reader import MIN_MAX_STOCK_FORMAT, load_min_max_stock
-from app.pricing_reader import PRICING_FORMAT, load_pricing
+from app.pricing_reader import PRICING_FORMAT, PRICING_FORMATS, load_pricing
 from app.task_queue import TaskQueue
 from app.task_store import DETAIL_PAGE_SIZE
 
@@ -54,12 +54,12 @@ def _validate_inputs(kind, config_path, source_path, format_name="paper", row_li
     if row_limit is not None and row_limit < 1:
         raise ValueError("Row limit ต้องมากกว่า 0")
     if kind == "pricing":
-        if format_name != PRICING_FORMAT:
+        if format_name not in PRICING_FORMATS:
             raise ValueError("Sales Pricing format ไม่ถูกต้อง")
         read_logon_config(config_path)
-        items = load_pricing(source_path, limit=row_limit)
+        items = load_pricing(source_path, limit=row_limit, format_name=format_name)
         if not items:
-            raise ValueError("ไม่พบข้อมูล ZP02 ในไฟล์")
+            raise ValueError(f"ไม่พบข้อมูล {format_name.upper()} ในไฟล์")
         return len(items)
     if kind == "mm02":
         if format_name not in FORMATS:

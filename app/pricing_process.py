@@ -5,7 +5,7 @@ from threading import Event
 
 from app.characteristic_process import _is_fatal_sap_error, _notify, read_logon_config
 from app.models import RunResult
-from app.pricing_reader import PricingStatusWriter, load_pricing
+from app.pricing_reader import PricingStatusWriter, load_pricing, PRICING_FORMAT, ZPD6_FORMAT
 from app.runner import close_logger, setup_logger
 from app.sap_gui import SapGuiClient
 from app.vk11_pricing_runner import PricingBatchStopped, PricingSaveUnconfirmedError, Vk11PricingRunner
@@ -13,30 +13,34 @@ from app.vk11_pricing_runner import PricingBatchStopped, PricingSaveUnconfirmedE
 
 def run_pricing_process(config_path: Path, source_path: Path, base_dir: Path,
                         stop_event: Event | None = None, row_limit: int | None = None,
-                        progress_callback=None, artifact_dir: Path | None = None) -> RunResult:
+                        progress_callback=None, artifact_dir: Path | None = None,
+                        format_name: str = PRICING_FORMAT) -> RunResult:
     config = read_logon_config(config_path)
-    items = load_pricing(source_path, limit=row_limit)
+    items = load_pricing(source_path, limit=row_limit, format_name=format_name)
     if not items:
-        raise ValueError("ZP02: no data rows found")
+        raise ValueError(f"{format_name.upper()}: no data rows found")
     directory = artifact_dir or base_dir
     log_dir = directory / "logs"
     output_dir = directory / "outputs"
     output_dir.mkdir(parents=True, exist_ok=True)
-    output_path = output_dir / "zp02_result.xlsx"
+    output_path = output_dir / f"{format_name}_result.xlsx"
     logger, log_path = setup_logger(log_dir)
     writer = sap = None
     success = error = skipped = 0
     stopped = halted = False
     reason = ""
     try:
-        writer = PricingStatusWriter(source_path, output_path)
+        writer = PricingStatusWriter(source_path, output_path, format_name=format_name)
         writer.save()
-        _notify(progress_callback, {"type": "start", "total": len(items), "format": "zp02"})
+        _notify(progress_callback, {"type": "start", "total": len(items), "format": format_name})
+
+        def identifier(item):
+            return item.reference if format_name == ZPD6_FORMAT else item.material
 
         def publish(item, status):
-            logger.info("VK11 row=%s material=%s result=%s", item.row_number, item.material, status)
+            logger.info("VK11 row=%s identifier=%s result=%s", item.row_number, identifier(item), status)
             _notify(progress_callback, {"type": "progress", "row": item.row_number,
-                "material": item.material, "status": status, "success": success, "error": error, "skipped": skipped})
+                "material": identifier(item), "status": status, "success": success, "error": error, "skipped": skipped})
 
         pending = []
         for item in items:
@@ -80,13 +84,13 @@ def run_pricing_process(config_path: Path, source_path: Path, base_dir: Path,
                 writer.set_item_status(item)
                 writer.save()
                 _notify(progress_callback, {"type": "status", "message":
-                    f"VK11 เตรียมรายการ {index}/{total} · {item.material} · รอ Save รวมหลังกรอกครบ"})
+                    f"VK11 เตรียมรายการ {index}/{total} · {identifier(item)} · รอ Save รวมหลังกรอกครบ"})
 
             try:
                 _notify(progress_callback, {"type": "status", "message": "กำลัง Login SAP สำหรับ VK11..."})
                 sap = SapGuiClient(config.sap, logger)
                 sap.connect()
-                runner = Vk11PricingRunner(sap, logger)
+                runner = Vk11PricingRunner(sap, logger, format_name=format_name)
                 message = runner.update_items(pending, stop_event=stop_event, on_preparing=preparing,
                                               on_row_error=reject_material)
                 if message is None and len(row_errors) != len(pending):
@@ -144,6 +148,6 @@ def run_pricing_process(config_path: Path, source_path: Path, base_dir: Path,
             except Exception:
                 logger.exception("Could not close VK11 SAP connection")
             finally:
-                logger.info("Finished VK11 ZP02. success=%s error=%s skipped=%s", success, error, skipped)
+                logger.info("Finished VK11 %s. success=%s error=%s skipped=%s", format_name.upper(), success, error, skipped)
                 close_logger(logger)
     return RunResult(output_path, log_path, success, error, skipped, False, stopped, halted, reason)
