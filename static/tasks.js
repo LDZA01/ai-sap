@@ -8,7 +8,7 @@
   const activeStates = new Set(['queued', 'running', 'stopping']);
   formats.zp02 = 'ZP02 – Customer / Your Reference / Material · VK11';
   formats.zpd6 = 'ZPD6 – Customer / Your Reference · VK11';
-  formats.zpl1 = 'ZPL1 – HPL Price List · VK11';
+  formats.zpl1 = 'ZPL1 – HPL-Prd.Type / Plate / Thickness / Width(Ft) / Length(Ft) / ColorGrp · VK11';
   const kinds = ['mm02', 'bom', 'pricing'];
   const tabHashes = {mm02: '#updates', bom: '#bom', pricing: '#pricing'};
   const cards = Object.fromEntries(kinds.map(kind => [kind, new Map()]));

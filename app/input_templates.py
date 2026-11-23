@@ -54,7 +54,7 @@ def _characteristic(title: str, format_name: str, example: str, guidance: str) -
 
 TEMPLATES = {
     ZPL1_FORMAT: InputTemplate(
-        "ZPL1 – HPL Price List", "Template_ZPL1_HPL.xlsx",
+        "ZPL1 – HPL-Prd.Type / Plate / Thickness / Width(Ft) / Length(Ft) / ColorGrp", "Template_ZPL1_HPL.xlsx",
         "ข้อมูลเริ่มแถว 11 · ใช้คีย์ HPL ทั้ง 6 ช่อง · ราคา 1 PC · กรอกครบแล้ว Save รวม",
         {
             "Product Type": Column("HPL", "รหัส Product Type ตาม SAP"),

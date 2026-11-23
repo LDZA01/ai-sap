@@ -258,7 +258,7 @@ Results use `_me15_result.xlsx`.
 
 ### Sales Pricing — ZPL1 HPL Price List (VK11)
 
-Select **ZPL1 – HPL Price List** and download its template, or upload the original
+Select **ZPL1 – HPL-Prd.Type / Plate / Thickness / Width(Ft) / Length(Ft) / ColorGrp** and download its template, or upload the original
 `.xlsm` layout. The `ZPL1` sheet has `/nVK11` at B2, `ZPL1` at B3, headers on row 10
 and data starting at row 11. These header values are validated as metadata;
 workbook macros and arbitrary transaction commands are never executed.
