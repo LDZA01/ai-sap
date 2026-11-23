@@ -16,7 +16,7 @@ from app.info_record_reader import INFO_RECORD_FORMAT, REQUIRED_HEADERS as INFO_
 from app.info_record_flag_reader import INFO_RECORD_FLAG_FORMAT
 from app.info_record_flag_actions import FLAG_RESULT_HEADERS
 from app.min_max_stock_reader import MIN_MAX_STOCK_FORMAT, REQUIRED_HEADERS as STOCK_HEADERS
-from app.pricing_reader import PRICING_FORMAT, ZPD6_FORMAT, ZPL1_FORMAT, ZPL3_FORMAT, ZPL3_MFB_FORMAT, PRICING_SHEETS
+from app.pricing_reader import PRICING_FORMAT, ZPD6_FORMAT, ZPL1_FORMAT, ZPL1_MFB_FORMAT, ZPL3_FORMAT, ZPL3_MFB_FORMAT, PRICING_SHEETS
 from app.zpl3_pricing_reader import ZPL3_COLUMNS, MFB_COLUMNS
 
 
@@ -203,6 +203,26 @@ TEMPLATES[ZPL3_FORMAT] = InputTemplate(
 )
 
 
+TEMPLATES[ZPL1_MFB_FORMAT] = InputTemplate(
+    "ZPL1 – Prd.Type / Prd.Cat / Emission / Thickness / W.(FT) / L.(FT) / Col.Grp",
+    "Template_ZPL1_Product_Category.xlsx",
+    "ชีต ZPL1 · หัวคอลัมน์แถว 10 ข้อมูลเริ่มแถว 11 · คีย์ 7 ช่อง · THB / 1 PC · ไม่ใช้ Customer/Ref/Special",
+    {
+        "PROD_TYPE": Column("MFC", "รหัส Product Type สำหรับ SAP"),
+        "PROD_CAT": Column("A", "รหัส Product Category สำหรับ SAP"),
+        "EMISSION": Column("D", "รหัส Emission สำหรับ SAP"),
+        "THICKNESS": Column("P10", "รหัส Thickness เช่น P10 สำหรับ SAP"),
+        "WIDTH_FT": TEMPLATES[ZPL1_FORMAT].columns["HPL Width (Ft.)"],
+        "LENGTH_FT": TEMPLATES[ZPL1_FORMAT].columns["HPL Length (Ft.)"],
+        "COLORGRP": Column("3002", "รหัส Color Group; เก็บเป็น Text เพื่อรักษาเลขศูนย์นำหน้า"),
+        "AMOUNT": Column(1, "ราคาตั้งแต่ 0 บาท ต่อ 1 PC", "number", purpose="update"),
+        "Valid_From": TEMPLATES[ZPL1_FORMAT].columns["Valid From"],
+        "Valid_To": TEMPLATES[ZPL1_FORMAT].columns["Valid To"],
+        **{name: column for name, column in TEMPLATES[ZPL1_FORMAT].columns.items() if column.kind == "output"},
+    },
+)
+
+
 TEMPLATES[ZPL3_MFB_FORMAT] = InputTemplate(
     "ZPL3 – Cust / Your Ref. / Prd.Type / Prd.Cat / Emis / Thick / W. / L. / Col.Grp / SPC",
     "Template_ZPL3_MFB.xlsx",
@@ -381,7 +401,7 @@ def build_template(format_name: str) -> bytes:
                         cell.alignment = Alignment(vertical="top", wrap_text=True)
                         cell.fill = PatternFill("solid", fgColor="D9D9D9" if cell.column < 3 else "FFFFFF")
                     guide.row_dimensions[row[0].row].height = 32
-        elif format_name == ZPL1_FORMAT:
+        elif format_name in {ZPL1_FORMAT, ZPL1_MFB_FORMAT}:
             data.insert_rows(1, 9)
             data.title = PRICING_SHEETS[format_name]
             data.freeze_panes = "A11"

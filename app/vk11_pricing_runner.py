@@ -5,7 +5,7 @@ import time
 from collections import Counter
 from decimal import Decimal, InvalidOperation
 
-from app.pricing_reader import PricingItem, PRICING_FORMAT, ZPD6_FORMAT, ZPL3_FORMAT, ZPL3_MFB_FORMAT, MFB_KEYS, HPL_FORMATS, ZPL1_KEYS, PRICING_FORMATS
+from app.pricing_reader import PricingItem, PRICING_FORMAT, ZPD6_FORMAT, ZPL1_MFB_FORMAT, ZPL3_FORMAT, ZPL3_MFB_FORMAT, MFB_KEYS, MFB_FORMATS, HPL_FORMATS, ZPL1_KEYS, PRICING_FORMATS
 from app.sap_gui import SapGuiClient, SapMessage
 
 TABLE_ID = "wnd[0]/usr/tblSAPMV13ATCTRL_FAST_ENTRY"
@@ -65,6 +65,16 @@ MFB_VALUE_IDS = {
     "valid_from": "ctxtRV13A-DATAB[17,{row}]",
     "valid_to": "ctxtRV13A-DATBI[18,{row}]",
 }
+ZPL1_MFB_KEY_COMBINATION = "Prd.Type/Prd.Cat/Emission/Thickness/W.(FT)/L.(FT)/Col.Grp"
+ZPL1_MFB_VALUE_IDS = {
+    **{name: MFB_VALUE_IDS[name] for name in MFB_KEYS[:-1]},
+    "amount": "txtKONP-KBETR[10,{row}]",
+    "currency": "ctxtKONP-KONWA[11,{row}]",
+    "per": "txtKONP-KPEIN[12,{row}]",
+    "uom": "ctxtKONP-KMEIN[13,{row}]",
+    "valid_from": "ctxtRV13A-DATAB[16,{row}]",
+    "valid_to": "ctxtRV13A-DATBI[17,{row}]",
+}
 
 
 class PricingRowError(RuntimeError):
@@ -108,9 +118,15 @@ class Vk11PricingRunner:
             self.key_fields = MFB_KEYS
             self.value_ids = MFB_VALUE_IDS
             self.key_combination = MFB_KEY_COMBINATION
+        if format_name == ZPL1_MFB_FORMAT:
+            self.condition_type = "ZPL1"
+            self.identity = "product_type"
+            self.key_fields = MFB_KEYS[:-1]
+            self.value_ids = ZPL1_MFB_VALUE_IDS
+            self.key_combination = ZPL1_MFB_KEY_COMBINATION
 
     def _headers(self, item):
-        if self.format_name in HPL_FORMATS:
+        if self.format_name in HPL_FORMATS or self.format_name == ZPL1_MFB_FORMAT:
             return []
         fields = [(CUSTOMER_ID, item.customer)]
         if self.format_name in {PRICING_FORMAT, ZPL3_MFB_FORMAT}:
@@ -119,6 +135,19 @@ class Vk11PricingRunner:
 
     def _identity_key(self, value):
         return self._code_key(value, numeric_padding=self.identity == "material")
+
+    def _value_field(self, name, visible):
+        path = TABLE_ID + "/" + self.value_ids[name].format(row=visible)
+        if self.format_name == ZPL1_MFB_FORMAT and name == "currency":
+            # QAS exposes the same KONWA column as either GuiTextField or
+            # GuiCTextField depending on the current fast-entry screen state.
+            field = self.sap.session.findById(path, False)
+            if field is None:
+                field = self.sap.session.findById(path.replace("ctxtKONP-KONWA", "txtKONP-KONWA"), False)
+            if field is None:
+                raise PricingRowError("ZPL1 currency field KONP-KONWA column 11 not found; nothing saved")
+            return field
+        return self.sap.session.findById(path)
 
     def _no_dialog(self, stage):
         if self.sap.session.findById("wnd[1]", False) is not None:
@@ -233,7 +262,7 @@ class Vk11PricingRunner:
         self._verify_materials(items, len(items), scan_all=complete)
 
     def _item_key(self, item):
-        if self.format_name in HPL_FORMATS or self.format_name == ZPL3_MFB_FORMAT:
+        if self.format_name in HPL_FORMATS or self.format_name in MFB_FORMATS:
             return (*self._hpl_key([getattr(item, name) for name in self.key_fields]), item.valid_from, item.valid_to)
         return self._identity_key(getattr(item, self.identity)), item.valid_from, item.valid_to
 
@@ -256,7 +285,7 @@ class Vk11PricingRunner:
         session = self.sap.session
         values = [session.findById(TABLE_ID + "/" + self.value_ids[name].format(row=visible)).Text.strip()
                   for name in (*self.key_fields, "valid_from", "valid_to")]
-        if self.format_name in HPL_FORMATS or self.format_name == ZPL3_MFB_FORMAT:
+        if self.format_name in HPL_FORMATS or self.format_name in MFB_FORMATS:
             size = len(self.key_fields)
             return (*self._hpl_key(values[:size]), *values[size:])
         return self._identity_key(values[0]), values[1], values[2]
@@ -412,11 +441,11 @@ class Vk11PricingRunner:
                     continue
                 if name == "calculation_type" and not entry.calculation_type:
                     continue
-                field = session.findById(TABLE_ID + "/" + suffix.format(row=visible))
+                field = self._value_field(name, visible)
                 if not field.Changeable:
                     raise PricingRowError(f"Excel row {entry.row_number}: VK11 input is not editable: {name}")
                 value = getattr(entry, name)
-                maximum = getattr(field, "MaxLength", None) if self.format_name in HPL_FORMATS or self.format_name in {ZPD6_FORMAT, ZPL3_MFB_FORMAT} else None
+                maximum = getattr(field, "MaxLength", None) if self.format_name in HPL_FORMATS or self.format_name in MFB_FORMATS or self.format_name == ZPD6_FORMAT else None
                 if maximum and len(value) > int(maximum):
                     raise PricingRowError(f"Excel row {entry.row_number}: {name} exceeds SAP field length {maximum}; nothing saved")
                 field.Text = value

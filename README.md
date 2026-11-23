@@ -256,6 +256,43 @@ halts the task and pauses the queue. Login failures and failures persisting resu
 also stop processing. ME12/MM02/BOM error policies are unchanged.
 Results use `_me15_result.xlsx`.
 
+### Sales Pricing — ZPL1 Product / Category keys (VK11)
+
+Select **ZPL1 – Prd.Type / Prd.Cat / Emission / Thickness / W.(FT) / L.(FT) / Col.Grp**.
+The internal format is `zpl1_mfb`; SAP condition type is ZPL1. The exact radio label
+is `Prd.Type/Prd.Cat/Emission/Thickness/W.(FT)/L.(FT)/Col.Grp`.
+This combination has no Customer/Ref or Special fields.
+
+Use the `ZPL1` sheet only, with `/nVK11` in B2, `ZPL1` in B3, headers on row 10
+and data starting on row 11. Required columns are `PROD_TYPE`, `PROD_CAT`,
+`EMISSION`, `THICKNESS`, `WIDTH_FT`, `LENGTH_FT`, `COLORGRP`, `AMOUNT`,
+`Valid_From`, `Valid_To`. All seven key fields are required. Width and Length are
+positive numbers, Amount is >= 0, and the price basis is fixed at **THB / 1 PC**
+as in the supplied complete macro. Formulas/errors are rejected; use Paste Values.
+The incomplete `UpPriceList` macro's disabled loop and numeric radio position
+are not used. Download Template generates the same input layout.
+
+Input overlaps are rejected per all seven key fields. Repeated keys with separate
+validity periods must also be split into separate tasks: QAS locks a key already
+being processed in the batch. The provided source has conflicting pairs 34/42 and
+39/43 with different prices and identical keys/dates; it is rejected as supplied.
+Choose the intended price and remove the conflicting row before uploading.
+No source rows are automatically replaced or silently deduplicated.
+
+The shared runner handles paging, sorting/key-date verification, Stop, final
+single Save and result reupload. Only this new format resolves the currency
+column as either `ctxtKONP-KONWA[11,row]` or `txtKONP-KONWA[11,row]`, both seen
+in QAS. Outputs are `zpl1_mfb_result.xlsx` and task details display MFB Key.
+Existing formats keep their mappings and fingerprint formats.
+
+Verification includes input validation, API/template, duplicate prices,
+leading-zero codes, 60-row simulated sorting/paging, currency variants, key/date
+corruption, Stop, save-confirmation guards, process output and result reupload.
+In an isolated QAS session, 31 nonconflicting source rows and their reversed order
+were entered and read back. Stop, oversized Color Group and repeated-key locking
+were also checked. No Save commands were issued; the original workbook hash
+remained unchanged, unsaved data was discarded and the test session closed.
+
 ### Sales Pricing — ZPL3 MFB Customer / Reference keys (VK11)
 
 Select **ZPL3 – Cust / Your Ref. / Prd.Type / Prd.Cat / Emis / Thick / W. / L. / Col.Grp / SPC**.
