@@ -5,13 +5,15 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from app.miro.store import MiroStore, initialize_miro
+
 
 ACTIVE_STATES = ("queued", "running", "stopping")
 TERMINAL_STATES = ("completed", "stopped", "cancelled", "failed", "interrupted")
 DETAIL_PAGE_SIZE = 200
 
 
-class TaskStore:
+class TaskStore(MiroStore):
     """Durable task metadata and all row outcomes, without workbook or log copies."""
 
     def __init__(self, path: Path):
@@ -41,7 +43,7 @@ class TaskStore:
                 CREATE TABLE IF NOT EXISTS tasks (
                     seq INTEGER PRIMARY KEY,
                     id TEXT NOT NULL UNIQUE,
-                    kind TEXT NOT NULL CHECK(kind IN ('mm02','bom','pricing')),
+                    kind TEXT NOT NULL CHECK(kind IN ('mm02','bom','pricing','miro')),
                     format_name TEXT NOT NULL,
                     filename TEXT NOT NULL,
                     row_limit INTEGER,
@@ -87,17 +89,25 @@ class TaskStore:
                 connection.execute("ALTER TABLE task_rows ADD COLUMN info_record TEXT NOT NULL DEFAULT ''")
             connection.commit()
             self._migrate_pricing_kind(connection)
-            connection.execute("PRAGMA user_version=4")
+            self._migrate_miro_kind(connection)
+            initialize_miro(connection)
+            connection.execute("PRAGMA user_version=5")
 
     def _migrate_pricing_kind(self, connection):
+        self._extend_task_kind(connection, 'pricing', "'mm02','bom'", "'mm02','bom','pricing'")
+
+    def _migrate_miro_kind(self, connection):
+        self._extend_task_kind(connection, 'miro', "'mm02','bom','pricing'", "'mm02','bom','pricing','miro'")
+
+    def _extend_task_kind(self, connection, kind, old_kinds, new_kinds):
         """Rebuild only the CHECK constraint, preserving IDs and child row history."""
         schema = connection.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='tasks'").fetchone()[0]
-        if "'pricing'" in schema:
+        if f"'{kind}'" in schema:
             return
-        old_constraint = "CHECK(kind IN ('mm02','bom'))"
+        old_constraint = f'CHECK(kind IN ({old_kinds}))'
         if old_constraint not in schema:
-            raise RuntimeError("Unknown tasks schema; cannot safely migrate Sales Pricing")
-        backup_path = self.path.with_name(self.path.name + ".pre-pricing.bak")
+            raise RuntimeError(f'Unknown tasks schema; cannot safely enable {kind}')
+        backup_path = self.path.with_name(self.path.name + f'.pre-{kind}.bak')
         if not backup_path.exists():
             pending_backup = backup_path.with_suffix(backup_path.suffix + ".tmp")
             backup = sqlite3.connect(pending_backup)
@@ -111,20 +121,20 @@ class TaskStore:
         )]
         columns = [row[1] for row in connection.execute("PRAGMA table_info(tasks)")]
         names = ",".join('"' + name.replace('"', '""') + '"' for name in columns)
-        new_schema = schema.replace(old_constraint, "CHECK(kind IN ('mm02','bom','pricing'))")
+        new_schema = schema.replace(old_constraint, f'CHECK(kind IN ({new_kinds}))')
         # Use the existing CREATE body, retaining every column/default and its constraints.
-        new_schema = "CREATE TABLE tasks_pricing_migration " + new_schema[new_schema.index("("):]
+        new_schema = "CREATE TABLE tasks_miro_migration " + new_schema[new_schema.index("("):]
         connection.execute("PRAGMA foreign_keys=OFF")
         try:
             connection.execute("BEGIN IMMEDIATE")
             connection.execute(new_schema)
-            connection.execute(f"INSERT INTO tasks_pricing_migration({names}) SELECT {names} FROM tasks")
+            connection.execute(f"INSERT INTO tasks_miro_migration({names}) SELECT {names} FROM tasks")
             connection.execute("DROP TABLE tasks")
-            connection.execute("ALTER TABLE tasks_pricing_migration RENAME TO tasks")
+            connection.execute("ALTER TABLE tasks_miro_migration RENAME TO tasks")
             for sql in indexes:
                 connection.execute(sql)
             if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
-                raise RuntimeError("Foreign key validation failed during Sales Pricing migration")
+                raise RuntimeError(f'Foreign key validation failed while enabling {kind}')
             connection.commit()
         except Exception:
             connection.rollback()
@@ -201,7 +211,7 @@ class TaskStore:
                      str(data.get("info_record", ""))[:256]),
                 )
 
-    def finish(self, task_id, state, message, output_name=None, log_name=None, result=None):
+    def finish(self, task_id, state, message, output_name=None, log_name=None, result=None, *, miro_delivery=None):
         with self.connection() as connection:
             connection.execute(
                 "UPDATE tasks SET state=?,finished_at=?,message=?,output_name=?,log_name=? WHERE id=?",
@@ -213,6 +223,11 @@ class TaskStore:
                     (result.success_count, result.error_count, result.skipped_count,
                      result.success_count + result.error_count + result.skipped_count, task_id),
                 )
+            if miro_delivery is not None and output_name:
+                digest, send_now = miro_delivery
+                connection.execute('''UPDATE miro_jobs SET result_sha256=?,delivery_status=CASE WHEN ?
+                    AND EXISTS(SELECT 1 FROM miro_settings WHERE protected_webhook IS NOT NULL)
+                    THEN 'pending' ELSE 'ready' END WHERE task_id=?''', (digest, send_now, task_id))
 
     def request_stop(self, task_id):
         with self.connection() as connection:

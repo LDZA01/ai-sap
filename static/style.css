@@ -1225,3 +1225,8 @@ body.modal-open {
     min-width:0
   }
 }
+/* MIRO settings use the same panels and form grid as the upload tabs. */
+.miro-config > summary { cursor: pointer; font-weight: 650; }
+.miro-config[open] > summary { margin-bottom: 1rem; }
+.miro-config form + form { margin-top: 1.5rem; }
+.miro-teams-status { font-size: .875rem; margin-block: .5rem; }
