@@ -457,7 +457,7 @@ partial results. SQLite schema, existing readers/runners and dependencies are un
 
 ### Incoming Invoice (MIRO)
 
-Open SAP Task Console on the Windows Worker at `http://127.0.0.1:<port>/#miro`.
+Open **Incoming Invoice (MIRO)** in the same SAP Task Console as the other tasks.
 In **MIRO Config**, save the Input and Destination folders, the Teams Workflows
 Webhook, and the SAP Profiles. A stored SAP password belongs to the Windows
 account running the Worker. Keep the OneDrive Input folder available on that PC.
@@ -467,8 +467,9 @@ task to the shared queue. A queued task uses the input version it saw on submit.
 Each run keeps its own `snapshot.xlsx` and `STOInvoice.xlsx` in the Destination
 folder. A completed Post removes the matching input after saving the selected
 outcomes and closing its SAP session. Simulate retains the input. The task card
-and Teams use the same download link. Set `SAP_CONSOLE_PUBLIC_ORIGIN` to the
-deployed HTTPS console URL when Teams recipients open this link on other devices.
+and Teams use the same download path. The Teams link uses the console address
+used to add the task or save the scheduled job. Set `SAP_CONSOLE_PUBLIC_ORIGIN`
+if recipients use a different address to reach the console.
 
 In **MIRO Jobs**, save the days and time (Bangkok time), profile, mode, and invoice
 limit, then enable the job. Scheduled jobs use an SAP Profile with credentials in

@@ -2,7 +2,6 @@
 
 import asyncio
 from datetime import datetime
-from ipaddress import ip_address
 import os
 from uuid import uuid4
 import re
@@ -18,36 +17,19 @@ from app.miro.workbook import validate_folders, workbook_problem
 ID = re.compile(r'[a-f0-9]{32}')
 
 
-def is_miro_operator(request):
-    if not request.client or request.url.hostname not in ('127.0.0.1', 'localhost', '::1'):
-        return False
-    try:
-        return ip_address(request.client.host).is_loopback
-    except ValueError:
-        return False
-
-
-def require_miro_operator(request):
-    if not is_miro_operator(request):
-        raise HTTPException(403, 'เปิด SAP Task Console บนเครื่อง Windows ที่รัน Worker เพื่อจัดการ MIRO')
-    if request.method in ('POST', 'PUT', 'DELETE'):
-        expected = f'{request.url.scheme}://{request.url.netloc}'
-        if request.headers.get('origin') != expected:
-            raise HTTPException(403, 'กรุณาส่งคำขอจากหน้า SAP Task Console เดียวกัน')
+def require_miro_origin(request):
+    expected = f'{request.url.scheme}://{request.url.netloc}'
+    if request.headers.get('origin') != expected:
+        raise HTTPException(403, 'กรุณาส่งคำขอจากหน้า SAP Task Console เดียวกัน')
 
 
 def result_origin(request):
-    configured = os.environ.get('SAP_CONSOLE_PUBLIC_ORIGIN')
-    if configured:
-        return validate_web_origin(configured)
-    port = request.url.port or (443 if request.url.scheme == 'https' else 80)
-    if request.url.scheme == 'https':
-        return validate_web_origin(f'https://{request.url.netloc}')
-    return validate_web_origin(f'http://127.0.0.1:{port}')
+    origin = os.environ.get('SAP_CONSOLE_PUBLIC_ORIGIN') or f'{request.url.scheme}://{request.url.netloc}'
+    return validate_web_origin(origin)
 
 
 async def miro_form(request):
-    require_miro_operator(request)
+    require_miro_origin(request)
     try:
         body = await request.body()
         if len(body) > 16384:
@@ -95,8 +77,7 @@ def register_miro_routes(application, queue, public_task):
     store = queue.store
 
     @application.get('/api/miro/config')
-    async def settings(request: Request):
-        require_miro_operator(request)
+    async def settings():
         return {'settings': await asyncio.to_thread(public_settings, store),
                 'profiles': await asyncio.to_thread(store.miro_profiles)}
 
@@ -176,8 +157,7 @@ def register_miro_routes(application, queue, public_task):
             raise HTTPException(422, workbook_problem(exc) or 'ตรวจการตั้งค่า URL ของ SAP Task Console') from None
 
     @application.get('/api/miro/schedules')
-    async def miro_schedules(request: Request):
-        require_miro_operator(request)
+    async def miro_schedules():
         return await asyncio.to_thread(public_schedules, store)
 
     @application.put('/api/miro/schedules')
@@ -204,7 +184,7 @@ def register_miro_routes(application, queue, public_task):
 
     @application.post('/api/miro/schedules/{schedule_id}/disable')
     async def disable_schedule(schedule_id: str, request: Request):
-        require_miro_operator(request)
+        require_miro_origin(request)
         if not ID.fullmatch(schedule_id) or not await asyncio.to_thread(store.disable_miro_schedule, schedule_id):
             raise HTTPException(404, 'ไม่พบ MIRO Job ที่เปิดอยู่')
         queue.changed()
@@ -212,7 +192,7 @@ def register_miro_routes(application, queue, public_task):
 
     @application.post('/api/miro/tasks/{task_id}/teams')
     async def retry_teams(task_id: str, request: Request):
-        require_miro_operator(request)
+        require_miro_origin(request)
         if not ID.fullmatch(task_id) or not await asyncio.to_thread(queue.retry_miro_delivery, task_id):
             raise HTTPException(409, 'ยังส่งผลรอบนี้ซ้ำไม่ได้ กรุณาตรวจสถานะและ Teams Config')
         return {'ok': True}

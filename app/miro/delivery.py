@@ -7,21 +7,20 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-def _https_url(value):
+def _web_url(value):
     if not isinstance(value, str) or len(value) > 4096 or re.search(r'[\x00-\x20\x7f\\]', value):
         raise ValueError
     url = urlsplit(value)
-    if (url.scheme != 'https' or not url.hostname or url.username is not None
-            or '#' in value or url.port == 0):
+    if not url.hostname or url.username is not None or '#' in value or url.port == 0:
         raise ValueError
     return url
 
 
 def validate_webhook(value):
     try:
-        url = _https_url(value)
+        url = _web_url(value)
         domains = ('.api.powerplatform.com', '.logic.azure.com', '.webhook.office.com')
-        if not any(url.hostname.endswith(domain) for domain in domains) or url.port not in (None, 443):
+        if url.scheme != 'https' or not any(url.hostname.endswith(domain) for domain in domains) or url.port not in (None, 443):
             raise ValueError
         if url.path in ('', '/'):
             raise ValueError
@@ -51,16 +50,13 @@ def unprotect_webhook(blob):
 
 
 def validate_web_origin(value):
-    if isinstance(value, str) and (loopback := re.fullmatch(r'http://127\.0\.0\.1:([1-9][0-9]{0,4})', value)):
-        if 1024 <= int(loopback[1]) <= 65535:
-            return value
     try:
-        url = _https_url(value)
-        if '?' in value or url.path.rstrip('/'):
+        url = _web_url(value)
+        if url.scheme not in ('http', 'https') or '?' in value or url.path not in ('', '/'):
             raise ValueError
     except ValueError:
         raise ValueError('Invalid SAP Task Console origin') from None
-    return f'https://{url.netloc}'
+    return f'{url.scheme}://{url.netloc}'
 
 
 def result_url(request_id, share_key):
