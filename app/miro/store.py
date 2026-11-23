@@ -29,6 +29,11 @@ def initialize_miro(connection):
             document_number TEXT, fiscal_year TEXT,
             PRIMARY KEY(system_id,client,company,billing_document)
         );
+        CREATE TABLE IF NOT EXISTS miro_schedules (
+            id TEXT PRIMARY KEY, revision INTEGER NOT NULL, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+            armed_at REAL NOT NULL, settings TEXT NOT NULL,
+            last_slot REAL, last_status TEXT, last_detail TEXT, last_task_id TEXT
+        );
     ''')
 
 
@@ -65,7 +70,6 @@ class MiroStore:
         return self.miro_profile(profile_id)
 
     def create_miro_task(self, task_id, request_key, intent, total):
-        public_intent = json.dumps(intent, sort_keys=True)
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
             existing = db.execute('SELECT task_id,intent FROM miro_jobs WHERE request_key=?', (request_key,)).fetchone()
@@ -74,13 +78,56 @@ class MiroStore:
                     raise ValueError('รหัสคำขอนี้ถูกใช้กับการตั้งค่างานอื่นแล้ว')
                 task_id = existing['task_id']
             else:
-                options = intent['options']
-                db.execute('''INSERT INTO tasks(id,kind,format_name,filename,row_limit,total,created_at)
-                    VALUES(?,'miro',?,'STOInvoice.xlsx',?,?,?)''',
-                    (task_id, options['mode'], options['row_limit'], total, time.time()))
-                db.execute('INSERT INTO miro_jobs(task_id,request_key,intent,share_key) VALUES(?,?,?,?)',
-                           (task_id, request_key, public_intent, uuid4().hex))
+                self._insert_miro_task(db, task_id, request_key, intent, total)
         return self.get(task_id)
+
+    @staticmethod
+    def _insert_miro_task(db, task_id, request_key, intent, total):
+        options = intent['options']
+        db.execute('''INSERT INTO tasks(id,kind,format_name,filename,row_limit,total,created_at)
+            VALUES(?,'miro',?,'STOInvoice.xlsx',?,?,?)''',
+            (task_id, options['mode'], options['row_limit'], total, time.time()))
+        db.execute('INSERT INTO miro_jobs(task_id,request_key,intent,share_key) VALUES(?,?,?,?)',
+                   (task_id, request_key, json.dumps(intent, sort_keys=True), uuid4().hex))
+
+    def miro_schedules(self, *, enabled_only=False):
+        with self.connection() as db:
+            rows = db.execute('SELECT * FROM miro_schedules WHERE (?=0 OR enabled=1) ORDER BY rowid',
+                              (int(enabled_only),)).fetchall()
+        return [{**dict(row), 'settings': json.loads(row['settings'])} for row in rows]
+
+    def save_miro_schedule(self, schedule_id, settings, enabled, armed_at):
+        with self.connection() as db:
+            db.execute('''INSERT INTO miro_schedules(id,revision,enabled,armed_at,settings) VALUES(?,1,?,?,?)
+                ON CONFLICT(id) DO UPDATE SET revision=miro_schedules.revision+1,enabled=excluded.enabled,
+                armed_at=excluded.armed_at,settings=excluded.settings,
+                last_detail=CASE WHEN miro_schedules.last_status='waiting' THEN NULL ELSE miro_schedules.last_detail END,
+                last_status=CASE WHEN miro_schedules.last_status='waiting' THEN 'cancelled' ELSE miro_schedules.last_status END''',
+                (schedule_id, int(enabled), armed_at, json.dumps(settings, sort_keys=True)))
+
+    def disable_miro_schedule(self, schedule_id):
+        with self.connection() as db:
+            return bool(db.execute('''UPDATE miro_schedules SET enabled=0,revision=revision+1,
+                last_detail=CASE WHEN last_status='waiting' THEN NULL ELSE last_detail END,
+                last_status=CASE WHEN last_status='waiting' THEN 'cancelled' ELSE last_status END
+                WHERE id=? AND enabled=1''', (schedule_id,)).rowcount)
+
+    def record_miro_schedule_slot(self, schedule, slot, status, detail=None, *, intent=None, total=None):
+        """Record an occurrence and its queued task together, even across service restarts."""
+        with self.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('''SELECT 1 FROM miro_schedules WHERE id=? AND revision=? AND enabled=1 AND armed_at<=?
+                AND (last_slot IS NULL OR last_slot<? OR (last_slot=? AND last_status='waiting'))''',
+                (schedule['id'], schedule['revision'], slot, slot, slot)).fetchone()
+            if row is None:
+                return False
+            task_id = None
+            if intent is not None:
+                task_id = uuid4().hex
+                self._insert_miro_task(db, task_id, uuid4().hex, intent, total)
+            db.execute('''UPDATE miro_schedules SET last_slot=?,last_status=?,last_detail=?,last_task_id=? WHERE id=?''',
+                       (slot, status, detail, task_id, schedule['id']))
+        return True
 
     def miro_job(self, task_id=None, *, request_key=None):
         with self.connection() as db:

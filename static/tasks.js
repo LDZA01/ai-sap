@@ -337,13 +337,19 @@
   if (miroForm) {
     const settingsForm = document.getElementById('miro-settings-form');
     const profileForm = document.getElementById('miro-profile-form');
+    const jobForm = document.getElementById('miro-job-form');
+    const jobDetails = jobForm.closest('details');
+    const jobTable = document.getElementById('miro-job-table');
+    const disableJob = document.getElementById('miro-disable-job');
     const addButton = miroForm.querySelector('.add-button');
     const runProfile = miroForm.elements.profile_id;
     const editProfile = profileForm.elements.id;
     let profiles = [];
+    let jobs = [];
     let sourceConfigured = false;
     let submittingMiro = false;
     let miroRequestKey = null;
+    let savingJob = false;
 
     const jsonOptions = (method, value) => ({method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(value)});
     const setMiroButton = () => { addButton.disabled = submittingMiro || !sourceConfigured || !runProfile.value; };
@@ -383,6 +389,12 @@
       editProfile.value = selected || '';
       loadMiroProfile();
       setMiroButton();
+      const jobProfile = jobForm.elements.profile_id;
+      const selectedJobProfile = jobProfile.value;
+      const schedulable = profiles.filter(item => item.credential_mode === 'windows_credential_manager');
+      jobProfile.replaceChildren(new Option('เลือก Profile ที่บันทึกรหัสผ่าน', ''), ...schedulable.map(item =>
+        new Option(`${item.display_name} · ${item.environment}/${item.client}`, item.id)));
+      jobProfile.value = selectedJobProfile;
     }
 
     editProfile.addEventListener('change', loadMiroProfile);
@@ -449,6 +461,105 @@
       refreshMiroSettings(settings);
       refreshMiroProfiles(profiles);
     }).catch(error => notice(miroForm, error.message, true));
+
+    const jobDate = new Intl.DateTimeFormat('th-TH', {
+      timeZone: 'Asia/Bangkok', dateStyle: 'short', timeStyle: 'short', hour12: false,
+    });
+    const weekdays = ['จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.', 'อา.'];
+
+    function loadJob() {
+      const saved = jobs.find(job => job.id === jobForm.elements.id.value);
+      jobForm.elements.name.value = saved?.name || '';
+      jobForm.elements.profile_id.value = saved?.profile_id || '';
+      jobForm.elements.time.value = saved?.time || '';
+      jobForm.elements.mode.value = saved?.mode || 'miro_simulate';
+      jobForm.elements.row_limit.value = saved?.row_limit || 3;
+      jobForm.elements.enabled.checked = Boolean(saved?.enabled);
+      const days = new Set(saved?.days || [0, 1, 2, 3, 4]);
+      for (const input of jobForm.querySelectorAll('[name="days"]')) input.checked = days.has(Number(input.value));
+      disableJob.hidden = !saved?.enabled;
+    }
+
+    function showJobs(updated, selection) {
+      const select = jobForm.elements.id;
+      const current = selection ?? select.value;
+      if (JSON.stringify(jobs.map(({id, name}) => [id, name])) !== JSON.stringify(updated.map(({id, name}) => [id, name]))) {
+        select.replaceChildren(new Option('เพิ่ม MIRO Job ใหม่', ''), ...updated.map(job => new Option(job.name, job.id)));
+      } else if (!select.options.length) {
+        select.add(new Option('เพิ่ม MIRO Job ใหม่', ''));
+      }
+      jobs = updated;
+      select.value = current;
+      if (selection !== undefined) loadJob();
+      disableJob.hidden = !jobs.find(job => job.id === select.value)?.enabled;
+
+      const rows = updated.map(job => {
+        const row = document.createElement('tr');
+        const lastStatus = {queued: 'เพิ่มเข้าคิวแล้ว', waiting: 'รอไฟล์หรือการตั้งค่า', missed: 'ข้ามรอบนี้', cancelled: 'หยุด Job'}[job.last_status];
+        const last = [job.last_slot ? jobDate.format(job.last_slot * 1000) : '', lastStatus,
+          job.last_task_seq ? 'Task #' + job.last_task_seq : '', job.last_detail].filter(Boolean).join(' · ');
+        for (const text of [
+          `${job.name} · ${job.days.map(day => weekdays[day]).join(' ')} ${job.time}`,
+          `${job.profile_name || 'ไม่พบ Profile'} · ${job.mode === 'miro_post' ? 'Post' : 'Simulate'} · ${job.row_limit} ใบ`,
+          job.next_at ? jobDate.format(job.next_at * 1000) : 'ปิดใช้งาน', last || '—',
+        ]) {
+          const cell = document.createElement('td');
+          cell.textContent = text;
+          row.appendChild(cell);
+        }
+        return row;
+      });
+      jobTable.querySelector('tbody').replaceChildren(...rows);
+      jobTable.hidden = !updated.length;
+    }
+
+    async function refreshJobs() {
+      if (savingJob || !jobDetails.open || document.getElementById('panel-miro').hidden) return;
+      try {
+        const data = await api('/api/miro/schedules');
+        if (!savingJob) showJobs(data.jobs);
+      } catch (error) { notice(jobForm, error.message, true); }
+    }
+
+    jobDetails.addEventListener('toggle', refreshJobs);
+    setInterval(refreshJobs, 10000);
+    jobForm.elements.id.addEventListener('change', loadJob);
+    jobForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (savingJob || !jobForm.reportValidity()) return;
+      const data = Object.fromEntries(new FormData(jobForm));
+      const selectedDays = Array.from(jobForm.querySelectorAll('[name="days"]:checked'));
+      data.days = selectedDays.map(input => Number(input.value));
+      if (!data.days.length) { notice(jobForm, 'เลือกอย่างน้อยหนึ่งวันสำหรับ MIRO Job', true); return; }
+      data.row_limit = Number(data.row_limit);
+      data.enabled = jobForm.elements.enabled.checked;
+      if (data.enabled && data.mode === 'miro_post') {
+        const profile = jobForm.elements.profile_id.selectedOptions[0].textContent;
+        if (!window.confirm(`เปิด Job เพื่อ Post เอกสารจริงอัตโนมัติใน ${profile} เวลา ${data.time} ตามวันที่เลือกหรือไม่?\n\nเมื่อ Post ครบตามจำนวนที่เลือก โปรแกรมจะลบไฟล์จาก Input`)) return;
+        data.post_confirmed = true;
+      }
+      savingJob = true;
+      event.submitter.disabled = true;
+      try {
+        const saved = await api('/api/miro/schedules', jsonOptions('PUT', data));
+        showJobs(saved.jobs, saved.id);
+        notice(jobForm, data.enabled ? 'เปิด MIRO Job ตามเวลาที่เลือกแล้ว' : 'บันทึก MIRO Job แล้ว · ปิดใช้งานอยู่');
+      } catch (error) { notice(jobForm, error.message, true); }
+      finally { savingJob = false; event.submitter.disabled = false; }
+    });
+
+    disableJob.addEventListener('click', async () => {
+      if (savingJob || !jobForm.elements.id.value) return;
+      savingJob = true;
+      disableJob.disabled = true;
+      const selected = jobForm.elements.id.value;
+      try {
+        const data = await api(`/api/miro/schedules/${selected}/disable`, {method: 'POST'});
+        showJobs(data.jobs, selected);
+        notice(jobForm, 'หยุดเพิ่มงานตามเวลาแล้ว งานที่อยู่ในคิวตรวจได้จากการ์ดงาน');
+      } catch (error) { notice(jobForm, error.message, true); }
+      finally { savingJob = false; disableJob.disabled = false; }
+    });
   }
 
   function updateQueue(queue) {
@@ -585,7 +696,7 @@
     element.querySelector('.task-filename').textContent = task.filename;
     element.querySelector('.task-filename').id = 'task-name-' + task.id;
     element.setAttribute('aria-labelledby', 'task-name-' + task.id);
-    element.querySelector('.task-meta').textContent = 'เพิ่มเมื่อ ' + formatTime(task.created_at) + (task.row_limit ? ' · จำกัด ' + task.row_limit + ' แถว' : ' · ทั้งหมด') + (task.started_at ? ' · เริ่ม ' + formatTime(task.started_at) : '') + (task.finished_at ? ' · จบ ' + formatTime(task.finished_at) : '');
+    element.querySelector('.task-meta').textContent = 'เพิ่มเมื่อ ' + formatTime(task.created_at) + (task.row_limit ? ' · จำกัด ' + task.row_limit + (task.kind === 'miro' ? ' ใบ' : ' แถว') : ' · ทั้งหมด') + (task.schedule_name ? ' · Job ' + task.schedule_name : '') + (task.started_at ? ' · เริ่ม ' + formatTime(task.started_at) : '') + (task.finished_at ? ' · จบ ' + formatTime(task.finished_at) : '');
     element.querySelector('.task-state').textContent = stateLabels[task.state] + (task.state === 'queued' && task.queue_position ? ' · ลำดับ ' + task.queue_position : task.state === 'completed' && task.error ? ' · มีข้อผิดพลาด' : '');
     const percent = task.total > 0 ? Math.min(100, Math.round(task.processed / task.total * 100)) : 0;
     element.querySelector('.progress-text').textContent = task.processed + ' / ' + task.total + (task.kind === 'bom' ? ' กลุ่ม BOM' : ' แถว');

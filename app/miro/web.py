@@ -1,6 +1,7 @@
 """MIRO controls on the SAP queue's web application."""
 
 import asyncio
+from datetime import datetime
 from ipaddress import ip_address
 import os
 from uuid import uuid4
@@ -10,6 +11,7 @@ from fastapi import HTTPException, Request
 
 from app.miro.delivery import protect_webhook, validate_webhook, validate_web_origin
 from app.miro.profiles import save_password, validate_profile
+from app.miro.schedule import BANGKOK, schedule_settings, schedule_slot
 from app.miro.workbook import validate_folders, workbook_problem
 
 
@@ -62,6 +64,31 @@ def public_settings(store):
     saved = store.miro_settings() or {}
     return {'source_folder': saved.get('source_folder', ''), 'destination_folder': saved.get('destination_folder', ''),
             'teams_configured': bool(saved.get('protected_webhook'))}
+
+
+def miro_options(value):
+    profile_id, mode, row_limit = (value.get(key) for key in ('profile_id', 'mode', 'row_limit'))
+    if (not isinstance(profile_id, str) or not ID.fullmatch(profile_id) or mode not in ('miro_simulate', 'miro_post')
+            or type(row_limit) is not int or not 1 <= row_limit <= 1048575):
+        raise ValueError('เลือก SAP Profile โหมด และจำนวนใบ')
+    return {'profile_id': profile_id, 'mode': mode, 'row_limit': row_limit}
+
+
+def public_schedules(store):
+    now = datetime.now(BANGKOK)
+    profiles = {profile['id']: profile['display_name'] for profile in store.miro_profiles()}
+    jobs = []
+    for schedule in store.miro_schedules():
+        settings = schedule['settings']
+        options = settings['options']
+        task = store.get(schedule['last_task_id']) if schedule['last_task_id'] else None
+        next_at = schedule_slot(settings, now, upcoming=True).timestamp() if schedule['enabled'] else None
+        jobs.append({'id': schedule['id'], 'name': settings['name'], 'time': settings['time'], 'days': settings['days'],
+                     'enabled': bool(schedule['enabled']), **options, 'profile_name': profiles.get(options['profile_id']),
+                     'next_at': next_at, 'last_slot': schedule['last_slot'],
+                     'last_status': schedule['last_status'], 'last_detail': schedule['last_detail'],
+                     'last_task_seq': task['seq'] if task else None})
+    return {'jobs': jobs}
 
 
 def register_miro_routes(application, queue, public_task):
@@ -123,14 +150,15 @@ def register_miro_routes(application, queue, public_task):
         from app.miro.job import prepare_miro_intent
 
         value = await miro_form(request)
-        profile_id, request_key = value.get('profile_id'), value.get('request_key')
-        mode, row_limit = value.get('mode'), value.get('row_limit')
-        if (not isinstance(profile_id, str) or not ID.fullmatch(profile_id)
-                or not isinstance(request_key, str) or not ID.fullmatch(request_key)
-                or mode not in ('miro_simulate', 'miro_post') or type(row_limit) is not int
-                or not 1 <= row_limit <= 1048575 or (mode == 'miro_post' and value.get('post_confirmed') is not True)):
-            raise HTTPException(422, 'เลือก SAP Profile โหมด และจำนวนใบ พร้อมยืนยันก่อน Post')
-        options = {'profile_id': profile_id, 'mode': mode, 'row_limit': row_limit}
+        request_key = value.get('request_key')
+        try:
+            options = miro_options(value)
+            if not isinstance(request_key, str) or not ID.fullmatch(request_key):
+                raise ValueError('รหัสคำขอ MIRO ไม่ถูกต้อง')
+            if options['mode'] == 'miro_post' and value.get('post_confirmed') is not True:
+                raise ValueError('ยืนยันก่อน Post เอกสารจริง')
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
 
         def submit():
             existing = store.miro_job(request_key=request_key)
@@ -146,6 +174,41 @@ def register_miro_routes(application, queue, public_task):
             return {'task': public_task(task, store), 'job_id': task['id']}
         except (ValueError, OSError, RuntimeError) as exc:
             raise HTTPException(422, workbook_problem(exc) or 'ตรวจการตั้งค่า URL ของ SAP Task Console') from None
+
+    @application.get('/api/miro/schedules')
+    async def miro_schedules(request: Request):
+        require_miro_operator(request)
+        return await asyncio.to_thread(public_schedules, store)
+
+    @application.put('/api/miro/schedules')
+    async def save_schedule(request: Request):
+        value = await miro_form(request)
+
+        def save():
+            schedule_id = value.get('id') or uuid4().hex
+            if not isinstance(schedule_id, str) or not ID.fullmatch(schedule_id):
+                raise ValueError('รหัส MIRO Job ไม่ถูกต้อง')
+            options = miro_options(value)
+            profile = store.miro_profile(options['profile_id'])
+            settings, enabled = schedule_settings(value, options, profile, result_origin(request))
+            if enabled and store.miro_settings() is None:
+                raise ValueError('บันทึก Source Folder และ Destination Folder ก่อนเปิด MIRO Job')
+            store.save_miro_schedule(schedule_id, settings, enabled, datetime.now(BANGKOK).timestamp())
+            queue.changed()
+            return {**public_schedules(store), 'id': schedule_id}
+
+        try:
+            return await asyncio.to_thread(save)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(422, str(exc) or 'ตรวจการตั้งค่า URL ของ SAP Task Console') from None
+
+    @application.post('/api/miro/schedules/{schedule_id}/disable')
+    async def disable_schedule(schedule_id: str, request: Request):
+        require_miro_operator(request)
+        if not ID.fullmatch(schedule_id) or not await asyncio.to_thread(store.disable_miro_schedule, schedule_id):
+            raise HTTPException(404, 'ไม่พบ MIRO Job ที่เปิดอยู่')
+        queue.changed()
+        return await asyncio.to_thread(public_schedules, store)
 
     @application.post('/api/miro/tasks/{task_id}/teams')
     async def retry_teams(task_id: str, request: Request):
