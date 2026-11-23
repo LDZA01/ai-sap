@@ -218,9 +218,9 @@
           : zpl1mfb
           ? 'ชีต ZPL1 · คีย์ 7 ช่อง · THB / 1 PC · ไม่ใช้ Customer/Ref/Special · ข้อมูลเริ่มแถว 11'
           : mfb
-          ? 'ชีต adjust MFB · Customer G1 / Ref G2 จำเป็น · ข้อมูล F:X เริ่มแถว 4 · Special เว้นว่างได้ · ถ้าใช้สูตร ให้คำนวณใหม่และ Save ก่อนอัปโหลด'
+          ? 'Template ใหม่: Customer B1 / Ref B2 · ข้อมูลเริ่ม A4 · รองรับไฟล์เดิมที่เริ่ม F4 · Special เว้นว่างได้'
           : zpl3
-          ? 'ชีต adjust HPL · ข้อมูล F:X เริ่มแถว 4 · ไม่ใช้ Customer/Ref · THB / 1 PC · ถ้าใช้สูตร ให้คำนวณใหม่และ Save ก่อนอัปโหลด'
+          ? 'ชีต adjust HPL · Template ใหม่เริ่ม A4 · รองรับไฟล์เดิมที่เริ่ม F4 · ไม่ใช้ Customer/Ref · THB / 1 PC'
           : zpl1
           ? 'ชีต ZPL1 · คีย์ HPL 6 ช่อง · ราคา 1 PC · ข้อมูลเริ่มแถว 11'
           : zpd6

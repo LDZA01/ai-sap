@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from copy import copy
 from functools import lru_cache
 from io import BytesIO
 
@@ -17,7 +16,6 @@ from app.info_record_flag_reader import INFO_RECORD_FLAG_FORMAT
 from app.info_record_flag_actions import FLAG_RESULT_HEADERS
 from app.min_max_stock_reader import MIN_MAX_STOCK_FORMAT, REQUIRED_HEADERS as STOCK_HEADERS
 from app.pricing_reader import PRICING_FORMAT, ZPD6_FORMAT, ZPDA_FORMAT, ZPDI_FORMAT, ZPL1_FORMAT, ZPL1_MFB_FORMAT, ZPL3_FORMAT, ZPL3_MFB_FORMAT, PRICING_SHEETS
-from app.zpl3_pricing_reader import ZPL3_COLUMNS, MFB_COLUMNS
 
 
 @dataclass(frozen=True)
@@ -181,16 +179,14 @@ TEMPLATES = {
 TEMPLATES[ZPL3_FORMAT] = InputTemplate(
     "ZPL3 – HPL-Prd.Type / Plate / Thickness / Width(Ft) / Length(Ft) / ColorGrp",
     "Template_ZPL3_HPL.xlsx",
-    "ชีต adjust HPL · ข้อมูล F:X เริ่มแถว 4 · ไม่ใช้ Customer/Ref · THB / 1 PC · กรอกครบแล้ว Save รวม",
+    "ชีต adjust HPL · ข้อมูลเริ่มคอลัมน์ A แถว 4 · ไม่ใช้ Customer/Ref · THB / 1 PC · กรอกครบแล้ว Save รวม",
     {
         "Prd.type": TEMPLATES[ZPL1_FORMAT].columns["Product Type"],
-        "HPL PF Grade": Column(0, "คีย์นี้ไม่ใช้ PF Grade; ใส่ 0 หรือเว้นว่าง", required=False),
         "HPL plate": Column("09", "รหัส HPL Plate สำหรับ SAP; เก็บเป็น Text เพื่อรักษาเลขศูนย์นำหน้า"),
         "thickness": TEMPLATES[ZPL1_FORMAT].columns["HPL Thickness"],
         "width": TEMPLATES[ZPL1_FORMAT].columns["HPL Width (Ft.)"],
         "length": TEMPLATES[ZPL1_FORMAT].columns["HPL Length (Ft.)"],
         "color group": TEMPLATES[ZPL1_FORMAT].columns["HPL Color Grp"],
-        "special": Column("", "คีย์นี้ไม่ใช้ Special; เว้นว่าง", required=False),
         "amount": Column(585, "ราคาตั้งแต่ 0 บาท ต่อ 1 PC", "number", purpose="update"),
         "Currency": Column("THB", "กรอก THB หรือเว้นว่างเพื่อใช้ THB", required=False, purpose="update"),
         "Per": Column(1, "กรอก 1 หรือเว้นว่างเพื่อใช้ 1", "number", False, "update"),
@@ -258,7 +254,7 @@ TEMPLATES[ZPL1_MFB_FORMAT] = InputTemplate(
 TEMPLATES[ZPL3_MFB_FORMAT] = InputTemplate(
     "ZPL3 – Cust / Your Ref. / Prd.Type / Prd.Cat / Emis / Thick / W. / L. / Col.Grp / SPC",
     "Template_ZPL3_MFB.xlsx",
-    "ชีต adjust MFB · Customer G1 / Ref G2 จำเป็น · ข้อมูล F:X เริ่มแถว 4 · Special เว้นว่างได้ · THB / 1 PC",
+    "ชีต adjust MFB · Customer B1 / Ref B2 จำเป็น · ข้อมูลเริ่มคอลัมน์ A แถว 4 · Special เว้นว่างได้ · THB / 1 PC",
     {
         "Prd.type": Column("MFMDF", "รหัส Product Type สำหรับ SAP"),
         "Prd.cat": Column("M", "รหัส Product Category สำหรับ SAP"),
@@ -400,33 +396,21 @@ def build_template(format_name: str) -> bytes:
         guide.row_dimensions[10].height = 8
         guide.freeze_panes = "A12"
         if format_name in {ZPL3_FORMAT, ZPL3_MFB_FORMAT}:
-            # Match F:X of the supplied adjust HPL sheet, without lookup formulas.
-            input_columns = MFB_COLUMNS if format_name == ZPL3_MFB_FORMAT else ZPL3_COLUMNS
-            destinations = {**input_columns, "Upload Status": 25, "Upload Message": 26, "Upload Fingerprint": 27}
-            dimensions = {name: copy(data.column_dimensions[get_column_letter(index)])
-                          for index, name in enumerate(spec.columns, 1)}
-            for index, name in reversed(list(enumerate(spec.columns, 1))):
-                letter = get_column_letter(index)
-                data.move_range(f"{letter}1:{letter}201", rows=2, cols=destinations[name]-index)
-            for letter in list(data.column_dimensions):
-                del data.column_dimensions[letter]
-            for name, dimension in dimensions.items():
-                letter = get_column_letter(destinations[name])
-                dimension.index = letter
-                data.column_dimensions[letter] = dimension
+            # Keep input columns adjacent, matching the other download templates.
+            data.insert_rows(1, 2)
             data.title = PRICING_SHEETS[format_name]
-            data.freeze_panes = "F4"
-            guide["B2"] = "ชีต adjust HPL: หัวคอลัมน์แถว 3 ข้อมูล F:X เริ่มแถว 4; กรอกรหัส SAP โดยตรง ไม่ใช้ Customer/Ref"
+            data.freeze_panes = "A4"
+            guide["B2"] = "ชีต adjust HPL: หัวคอลัมน์แถว 3 ข้อมูลเริ่ม A4 เรียงติดกัน; กรอกรหัส SAP โดยตรง ไม่ใช้ Customer/Ref"
             guide["B5"] = "รับ .xlsx/.xlsm; ถ้าใช้สูตร ให้คำนวณใหม่และ Save ใน Excel ก่อนอัปโหลด; ระบบไม่รัน Macro"
             if format_name == ZPL3_MFB_FORMAT:
-                data["F1"], data["F2"] = "Customer", "Ref"
-                for coordinate in ("F1", "F2", "G1", "G2"):
+                data["A1"], data["A2"] = "Customer", "Ref"
+                for coordinate in ("A1", "A2", "B1", "B2"):
                     data[coordinate].font = Font(name="Calibri", size=11)
                     data[coordinate].number_format = "@"
-                    data[coordinate].fill = PatternFill("solid", fgColor="D9D9D9" if coordinate.startswith("F") else "FFFFFF")
-                guide["B2"] = "ชีต adjust MFB: Customer ที่ G1 / Ref ที่ G2 จำเป็น; หัวคอลัมน์แถว 3 ข้อมูล F:X เริ่มแถว 4"
-                guide.append(["Customer (G1)", "ค้นหา / ระบุรายการ", "จำเป็น", "301955", "รหัส Customer สำหรับทุกรายการ"])
-                guide.append(["Ref (G2)", "ค้นหา / ระบุรายการ", "จำเป็น", "RP20261001", "Your Reference สำหรับทุกรายการ; เก็บเป็น Text"])
+                    data[coordinate].fill = PatternFill("solid", fgColor="D9D9D9" if coordinate.startswith("A") else "FFFFFF")
+                guide["B2"] = "ชีต adjust MFB: Customer ที่ B1 / Ref ที่ B2 จำเป็น; หัวคอลัมน์แถว 3 ข้อมูลเริ่ม A4 เรียงติดกัน"
+                guide.append(["Customer (B1)", "ค้นหา / ระบุรายการ", "จำเป็น", "301955", "รหัส Customer สำหรับทุกรายการ"])
+                guide.append(["Ref (B2)", "ค้นหา / ระบุรายการ", "จำเป็น", "RP20261001", "Your Reference สำหรับทุกรายการ; เก็บเป็น Text"])
                 for row in guide.iter_rows(min_row=guide.max_row-1, max_row=guide.max_row):
                     for cell in row:
                         cell.font = Font(name="Calibri", size=11)

@@ -365,7 +365,9 @@ Its internal format is `zpl3_mfb`; the SAP condition type remains **ZPL3**.
 The exact radio label is
 `Cust/Your Ref./Prd.Type/Prd.Cat/Emis/Thick/W./L./Col.Grp/SPC`.
 
-Only **`adjust MFB`** is consumed. Customer at G1 and Ref at G2 are required and
+Only **`adjust MFB`** is consumed. New download templates start at column A,
+with Customer at B1 and Ref at B2. Original F:X files with headers at F1:G2
+remain supported. Customer and Ref are required and
 are explicitly written and read back in SAP. Headers are on row 3, data starts
 at row 4. F:L contains SAP Product Type, Product Category, Emission, Thickness,
 Width, Length and Color Group; P is optional Special. Q is Amount; R/S/T use
@@ -401,8 +403,10 @@ hash stayed unchanged. Save/unknown-dialog handling uses simulated SAP tests.
 
 Select **ZPL3 – HPL-Prd.Type / Plate / Thickness / Width(Ft) / Length(Ft) / ColorGrp**.
 This uses the exact HPL key combination, without Customer/Your Reference.
-The input sheet is **`adjust HPL` only**: headers on row 3, SAP input in F:X
-starting at row 4. A:D is a helper area; Customer/Ref in F1:G2 are not used.
+The input sheet is **`adjust HPL` only**: headers on row 3, data from row 4.
+New download templates start at column A with adjacent input columns and omit
+unused PF Grade/Special. Original F:X files remain supported; their A:D helper
+area and Customer/Ref in F1:G2 are not used.
 
 Inputs are Product Type (F), Plate (H), Thickness (I), Width (J), Length (K),
 Color Group (L), Amount (Q), Valid From (W), Valid To (X). Codes preserve leading
