@@ -48,10 +48,11 @@ def public_settings(store):
             'teams_configured': bool(saved.get('protected_webhook'))}
 
 
-def miro_options(value):
+def miro_options(value, *, allow_all=False):
     profile_id, mode, row_limit = (value.get(key) for key in ('profile_id', 'mode', 'row_limit'))
+    all_invoices = allow_all and 'row_limit' in value and row_limit is None
     if (not isinstance(profile_id, str) or not ID.fullmatch(profile_id) or mode not in ('miro_simulate', 'miro_post')
-            or type(row_limit) is not int or not 1 <= row_limit <= 1048575):
+            or not (all_invoices or (type(row_limit) is int and 1 <= row_limit <= 1048575))):
         raise ValueError('เลือก SAP Profile โหมด และจำนวนใบ')
     return {'profile_id': profile_id, 'mode': mode, 'row_limit': row_limit}
 
@@ -133,7 +134,7 @@ def register_miro_routes(application, queue, public_task):
         value = await miro_form(request)
         request_key = value.get('request_key')
         try:
-            options = miro_options(value)
+            options = miro_options(value, allow_all=True)
             if not isinstance(request_key, str) or not ID.fullmatch(request_key):
                 raise ValueError('รหัสคำขอ MIRO ไม่ถูกต้อง')
             if options['mode'] == 'miro_post' and value.get('post_confirmed') is not True:
