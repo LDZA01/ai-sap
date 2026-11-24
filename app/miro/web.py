@@ -169,7 +169,7 @@ def register_miro_routes(application, queue, public_task):
             schedule_id = value.get('id') or uuid4().hex
             if not isinstance(schedule_id, str) or not ID.fullmatch(schedule_id):
                 raise ValueError('รหัส MIRO Job ไม่ถูกต้อง')
-            options = miro_options(value)
+            options = miro_options(value, allow_all=True)
             profile = store.miro_profile(options['profile_id'])
             settings, enabled = schedule_settings(value, options, profile, result_origin(request))
             if enabled and store.miro_settings() is None:

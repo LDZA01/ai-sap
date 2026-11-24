@@ -246,6 +246,36 @@ class MiroQueueTests(unittest.TestCase):
         self.assertEqual(self.queue.store.get(task['id'])['state'], 'queued')
 
 
+    def test_scheduled_post_all_adds_every_pending_invoice_to_the_queue(self):
+        profile = self.queue.store.save_miro_profile(uuid4().hex, {**PROFILE, 'credential_mode': 'windows_credential_manager'})
+        payload = {'name': 'Intercomp Daily', 'profile_id': profile['id'], 'mode': 'miro_post',
+                   'days': [0], 'time': '21:00', 'enabled': True}
+        self.assertEqual(self.request('PUT', '/api/miro/schedules', {**payload, 'post_confirmed': True})[0], 422)
+        payload['row_limit'] = None
+        self.assertEqual(self.request('PUT', '/api/miro/schedules', payload)[0], 422)
+        with patch('app.miro.web.datetime', wraps=datetime) as clock:
+            clock.now.return_value = datetime(2031, 1, 6, 20, 50, tzinfo=BANGKOK)
+            status, result = self.request('PUT', '/api/miro/schedules', {**payload, 'post_confirmed': True})
+        self.assertEqual(status, 200, result)
+        saved_id = json.loads(result)['id']
+        status, result = self.request('GET', '/api/miro/schedules')
+        self.assertEqual(status, 200, result)
+        saved, = json.loads(result)['jobs']
+        self.assertEqual(saved['id'], saved_id)
+        self.assertIsNone(saved['row_limit'])
+
+        notify = Mock()
+        dispatch_due_schedules(self.queue.store, notify, Event(), now=datetime(2031, 1, 6, 21, 0, tzinfo=BANGKOK))
+        notify.assert_called_once_with(True)
+        task, = self.queue.store.snapshot('miro')['tasks']
+        self.assertEqual((task['state'], task['total'], task['row_limit']), ('queued', 5, None))
+        intent = self.queue.store.miro_job(task['id'])['intent']
+        self.assertEqual(intent['schedule_name'], 'Intercomp Daily')
+        self.assertEqual(intent['options']['mode'], 'miro_post')
+        self.assertIsNone(intent['options']['row_limit'])
+        self.assertEqual(self.workbook.read_bytes(), self.original)
+
+
 @unittest.skipUnless(sys.platform == 'win32', 'Windows Credential Manager uses pywin32')
 class MiroCredentialTests(unittest.TestCase):
     def test_saves_unicode_and_reads_the_windows_credential(self):
