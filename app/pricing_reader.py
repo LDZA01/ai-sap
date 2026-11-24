@@ -22,6 +22,7 @@ ZPL1_FORMAT = "zpl1"
 ZPL1_MFB_FORMAT = "zpl1_mfb"
 ZPL3_FORMAT = "zpl3"
 ZPL3_MFB_FORMAT = "zpl3_mfb"
+ZPL3_MATERIAL_FORMAT = "zpl3_material"
 MFB_KEYS = ("product_type", "product_category", "emission", "thickness", "width", "length", "color_group", "special")
 MFB_FORMATS = frozenset({ZPL1_MFB_FORMAT, ZPL3_MFB_FORMAT})
 HPL_FORMATS = frozenset({ZPL1_FORMAT, ZPL3_FORMAT})
@@ -33,12 +34,15 @@ PRICING_SHEETS = {PRICING_FORMAT: SHEET_NAME, ZPD6_FORMAT: ZPD6_SHEET, ZPL1_FORM
 PRICING_SHEETS[ZPL1_MFB_FORMAT] = "ZPL1"
 PRICING_SHEETS[ZPDI_FORMAT] = "ZPDI"
 PRICING_SHEETS[ZPDA_FORMAT] = "ZPDA"
+PRICING_SHEETS[ZPL3_MATERIAL_FORMAT] = "ZPL3-material"
 HEADER_ROWS = {PRICING_FORMAT: 3, ZPD6_FORMAT: 3, ZPL1_FORMAT: 10, ZPL3_FORMAT: 3, ZPL3_MFB_FORMAT: 3}
 HEADER_ROWS[ZPL1_MFB_FORMAT] = 10
 HEADER_ROWS[ZPDI_FORMAT] = 10
 HEADER_ROWS[ZPDA_FORMAT] = 10
+HEADER_ROWS[ZPL3_MATERIAL_FORMAT] = 1
 INPUT_HEADERS = ("Material", "Amount", "Currency", "Per", "UoM", "Valid From", "Valid To")
 PRICING_HEADERS = {
+    ZPL3_MATERIAL_FORMAT: ("Material", "Amount", "Valid From", "Valid To"),
     ZPDA_FORMAT: ("Material", "Amount", "Valid From", "Valid To"),
     ZPDI_FORMAT: ("Price_G", "Cust_G", "Pro_Type", "Pro_Cat", "Emission", "Color_G", "Amount", "Valid_From", "Valid_To"),
     ZPL1_MFB_FORMAT: ("PROD_TYPE", "PROD_CAT", "EMISSION", "THICKNESS", "WIDTH_FT", "LENGTH_FT", "COLORGRP", "AMOUNT", "Valid_From", "Valid_To"),
@@ -130,6 +134,9 @@ class PricingItem:
 
 
 def _sheet(workbook, format_name=PRICING_FORMAT):
+    if format_name == ZPL3_MATERIAL_FORMAT:
+        from app.zpl3_material_reader import material_sheet
+        return material_sheet(workbook)
     name = PRICING_SHEETS[format_name]
     if name not in workbook.sheetnames:
         raise ValueError(f"{format_name.upper()} requires sheet: {name}")
@@ -137,6 +144,9 @@ def _sheet(workbook, format_name=PRICING_FORMAT):
 
 
 def _columns(sheet, format_name=PRICING_FORMAT):
+    if format_name == ZPL3_MATERIAL_FORMAT:
+        from app.zpl3_material_reader import material_columns
+        return material_columns(sheet)
     if format_name in {ZPL3_FORMAT, ZPL3_MFB_FORMAT}:
         from app.zpl3_pricing_reader import zpl3_columns
         return zpl3_columns(sheet, format_name)
@@ -185,6 +195,9 @@ def _date(cell, name, row_number):
 
 
 def load_pricing(path: Path, limit: int | None = None, *, format_name=PRICING_FORMAT) -> list[PricingItem]:
+    if format_name == ZPL3_MATERIAL_FORMAT:
+        from app.zpl3_material_reader import load_zpl3_material
+        return load_zpl3_material(path, limit=limit)
     if format_name == ZPDA_FORMAT:
         from app.zpda_pricing_reader import load_zpda
         return load_zpda(path, limit=limit)

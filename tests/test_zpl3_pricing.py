@@ -7,6 +7,7 @@ import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from dataclasses import replace
+from copy import copy
 from datetime import date
 from io import BytesIO
 from pathlib import Path
@@ -33,9 +34,26 @@ from test_pricing import Control, FakeSap, FakeSession
 from test_task_queue import asgi_request, workbook_bytes
 
 
+def legacy_template(format_name):
+    """Keep original F:X scenarios independent of the compact download template."""
+    from app.zpl3_pricing_reader import MFB_COLUMNS
+    book = load_workbook(BytesIO(build_template(format_name)))
+    sheet = book['adjust MFB' if format_name == 'zpl3_mfb' else 'adjust HPL']
+    styles = {cell.value: (copy(cell.font), copy(cell.fill)) for cell in sheet[3] if cell.value}
+    sheet.delete_rows(1, sheet.max_row)
+    inputs = MFB_COLUMNS if format_name == 'zpl3_mfb' else ZPL3_COLUMNS
+    for name, column in {**inputs, 'Upload Status':25, 'Upload Message':26, 'Upload Fingerprint':27}.items():
+        cell=sheet.cell(3,column,name)
+        cell.font,cell.fill=styles.get(name,styles['Prd.type'])
+    if format_name == 'zpl3_mfb':
+        sheet['F1'],sheet['F2']='Customer','Ref'
+    sheet.freeze_panes='F4'
+    output=BytesIO();book.save(output);book.close();return output.getvalue()
+
+
 def source(root, count=1):
     path = root / 'source.xlsx'
-    path.write_bytes(build_template('zpl3'))
+    path.write_bytes(legacy_template('zpl3'))
     book = load_workbook(path)
     sheet = book['adjust HPL']
     for index in range(count):
@@ -456,5 +474,5 @@ class Zpl3Tests(unittest.TestCase):
         status,payload=asyncio.run(asgi_request(app,'GET','/api/templates/zpl3'))
         self.assertEqual(status,200)
         book=load_workbook(BytesIO(payload))
-        self.assertEqual(book.active['F3'].value,'Prd.type')
+        self.assertEqual(book.active['A3'].value,'Prd.type')
         book.close()

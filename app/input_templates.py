@@ -16,6 +16,7 @@ from app.info_record_flag_reader import INFO_RECORD_FLAG_FORMAT
 from app.info_record_flag_actions import FLAG_RESULT_HEADERS
 from app.min_max_stock_reader import MIN_MAX_STOCK_FORMAT, REQUIRED_HEADERS as STOCK_HEADERS
 from app.pricing_reader import PRICING_FORMAT, ZPD6_FORMAT, ZPDA_FORMAT, ZPDI_FORMAT, ZPL1_FORMAT, ZPL1_MFB_FORMAT, ZPL3_FORMAT, ZPL3_MFB_FORMAT, PRICING_SHEETS
+from app.pricing_reader import ZPL3_MATERIAL_FORMAT
 
 
 @dataclass(frozen=True)
@@ -174,6 +175,22 @@ TEMPLATES = {
         } | {name: Column("", "เว้นว่าง ระบบบันทึกผลให้", "output", False) for name in OUTPUT_COLUMNS},
     ),
 }
+
+
+TEMPLATES[ZPL3_MATERIAL_FORMAT] = InputTemplate(
+    "ZPL3 – Material", "Template_ZPL3_Material.xlsx",
+    "ชีต ZPL3-material · หัวคอลัมน์แถว 1 ข้อมูลเริ่ม A2 · ไม่ใช้ Customer/Ref · THB / 1 PC · กรอกครบแล้ว Save รวม",
+    {
+        "Material": Column("PRP300F4AA7", "รหัส Material สำหรับ SAP; เก็บเป็น Text"),
+        "Amount": Column(499, "ราคาตั้งแต่ 0 บาท ต่อ 1 PC", "number", purpose="update"),
+        "Unit": Column("THB", "สกุลเงิน THB; เว้นว่างเพื่อใช้ THB", required=False, purpose="update"),
+        "Per": Column(1, "กรอก 1 หรือเว้นว่างเพื่อใช้ 1", "number", False, "update"),
+        "UoM": Column("PC", "กรอก PC หรือเว้นว่างเพื่อใช้ PC", required=False, purpose="update"),
+        "Valid From": TEMPLATES[ZPL1_FORMAT].columns["Valid From"],
+        "Valid To": Column("31.12.9999", "วันสิ้นสุด DD.MM.YYYY หรือวันที่ Excel; Material เดิมซ้ำให้แยก task", purpose="update"),
+        **{name: column for name, column in TEMPLATES[ZPL1_FORMAT].columns.items() if column.kind == "output"},
+    },
+)
 
 
 TEMPLATES[ZPL3_FORMAT] = InputTemplate(
@@ -395,7 +412,12 @@ def build_template(format_name: str) -> bytes:
         guide.row_dimensions[1].height = 18
         guide.row_dimensions[10].height = 8
         guide.freeze_panes = "A12"
-        if format_name in {ZPL3_FORMAT, ZPL3_MFB_FORMAT}:
+        if format_name == ZPL3_MATERIAL_FORMAT:
+            data.title = PRICING_SHEETS[format_name]
+            data.freeze_panes = "A2"
+            guide["B2"] = "ชีต ZPL3-material: หัวคอลัมน์แถว 1 ข้อมูลเริ่ม A2; ไม่ใช้ Customer/Ref; Unit / Per / UoM ว่างใช้ THB / 1 / PC"
+            guide["B5"] = "รับ .xlsx/.xlsm ที่ไม่เข้ารหัสหรือจำกัดสิทธิ์ IRM; ระบบไม่รัน Macro; วางข้อมูลเฉพาะค่าใน Template นี้ได้"
+        elif format_name in {ZPL3_FORMAT, ZPL3_MFB_FORMAT}:
             # Keep input columns adjacent, matching the other download templates.
             data.insert_rows(1, 2)
             data.title = PRICING_SHEETS[format_name]

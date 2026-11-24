@@ -23,12 +23,12 @@ from app.vk11_pricing_runner import (
 from app.zpl3_pricing_reader import MFB_COLUMNS
 from test_pricing import Control, FakeSession, FakeSap
 from test_task_queue import asgi_request, workbook_bytes
-from test_zpl3_pricing import formula_cache
+from test_zpl3_pricing import formula_cache, legacy_template
 
 
 def source(root, count=1):
     path=root/'mfb.xlsx'
-    path.write_bytes(build_template('zpl3_mfb'))
+    path.write_bytes(legacy_template('zpl3_mfb'))
     book=load_workbook(path)
     sheet=book['adjust MFB']
     sheet['G1'],sheet['G2']='00301955','000REF'
