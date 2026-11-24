@@ -358,6 +358,40 @@ were entered and read back. Stop, oversized Color Group and repeated-key locking
 were also checked. No Save commands were issued; the original workbook hash
 remained unchanged, unsaved data was discarded and the test session closed.
 
+### Sales Pricing — ZPL3 Material (VK11)
+
+Select **ZPL3 – Material** and download its template. Internal format
+`zpl3_material` uses SAP condition ZPL3 and selects the exact radio label
+`Material`, with no Customer, Reference or Agent header. This is separate
+from both existing ZPL3 HPL/MFB formats.
+
+The `ZPL3-material` sheet has headers on row 1 and data from row 2. Excel copy
+suffixes such as `ZPL3-material (2)` are accepted when there is exactly one
+matching sheet. Required columns are Material, Amount, Valid From and Valid To;
+Unit (or Currency), Per and UoM default to THB / 1 / PC when blank. Conflicting
+units or calculation types are rejected. Legacy Status, Description and row
+numbers are ignored; only Upload Status/Message/Fingerprint hold run results.
+Nonblank proc.stat/scale are rejected because this script does not upload them.
+Formulas/errors are rejected; use Paste Values. Encrypted/IRM/OLE inputs still
+require an ordinary readable XLSX, for example by pasting permitted values into
+the downloaded template; this feature does not change global file protection
+handling or modify the source workbook.
+
+The shared runner fills all retained rows across table pages, verifies material,
+dates, amount, THB / 1 PC and calculation C, then saves once. Missing materials
+are removed in place with individual errors; other validation failures stop the
+unsaved batch. Duplicate material keys must be split into separate tasks even
+for nonoverlapping dates, matching the QAS key lock. Existing overlap confirmation,
+Stop, review for uncertain Save results, Success skipping and Error retry apply.
+The output is `zpl3_material_result.xlsx`.
+
+Tests cover reader validation, original header positions, compact templates,
+100 unsorted rows over multiple pages, missing materials, result reupload,
+Stop, overlap/unknown dialogs, API and queue integration. Isolated QAS checks
+passed all 83 supplied records, reversed order, an inserted nonexistent material,
+Stop and the repeated-key lock. Live checks issued zero Save commands and discarded
+all entries; actual business persistence was tested only with simulated SAP.
+
 ### Sales Pricing — ZPL3 MFB Customer / Reference keys (VK11)
 
 Select **ZPL3 – Cust / Your Ref. / Prd.Type / Prd.Cat / Emis / Thick / W. / L. / Col.Grp / SPC**.
