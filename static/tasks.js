@@ -510,7 +510,7 @@
     }).catch(error => notice(miroForm, error.message, true));
 
     const jobDate = new Intl.DateTimeFormat('th-TH', {
-      timeZone: 'Asia/Bangkok', dateStyle: 'short', timeStyle: 'short', hour12: false,
+      timeZone: 'Asia/Bangkok', dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23',
     });
     const weekdays = ['จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.', 'อา.'];
 
@@ -529,9 +529,24 @@
       disableJob.hidden = !saved?.enabled;
     }
 
+    function addJobCell(row, title, detail) {
+      const cell = row.insertCell();
+      const primary = document.createElement('span');
+      primary.className = 'miro-job-primary';
+      primary.textContent = title;
+      cell.append(primary);
+      if (detail) {
+        const secondary = document.createElement('span');
+        secondary.className = 'miro-job-detail';
+        secondary.textContent = detail;
+        cell.append(secondary);
+      }
+    }
+
     function showJobs(updated, selection) {
       const select = jobForm.elements.id;
       const current = selection ?? select.value;
+      const listChanged = JSON.stringify(jobs) !== JSON.stringify(updated);
       if (JSON.stringify(jobs.map(({id, name}) => [id, name])) !== JSON.stringify(updated.map(({id, name}) => [id, name]))) {
         select.replaceChildren(new Option('เพิ่ม MIRO Job ใหม่', ''), ...updated.map(job => new Option(job.name, job.id)));
       } else if (!select.options.length) {
@@ -541,22 +556,30 @@
       select.value = current;
       if (selection !== undefined) loadJob();
       disableJob.hidden = !jobs.find(job => job.id === select.value)?.enabled;
+      if (!listChanged) return;
 
       const rows = updated.map(job => {
         const row = document.createElement('tr');
         const lastStatus = {queued: 'เพิ่มเข้าคิวแล้ว', waiting: 'รอไฟล์หรือการตั้งค่า', missed: 'ข้ามรอบนี้', cancelled: 'หยุด Job'}[job.last_status];
-        const last = [job.last_slot ? jobDate.format(job.last_slot * 1000) : '', lastStatus,
+        const last = [job.last_slot ? jobDate.format(job.last_slot * 1000) : '',
           job.last_task_seq ? 'Task #' + job.last_task_seq : '', job.last_detail].filter(Boolean).join(' · ');
         const scope = job.row_limit === null ? 'ทั้งหมด' : `${job.row_limit} ใบ`;
-        for (const text of [
-          `${job.name} · ${job.days.map(day => weekdays[day]).join(' ')} ${job.time}`,
-          `${job.profile_name || 'ไม่พบ Profile'} · ${job.mode === 'miro_post' ? 'Post' : 'Simulate'} · ${scope}`,
-          job.next_at ? jobDate.format(job.next_at * 1000) : 'ปิดใช้งาน', last || '—',
-        ]) {
-          const cell = document.createElement('td');
-          cell.textContent = text;
-          row.appendChild(cell);
-        }
+        addJobCell(row, job.name, `${job.days.map(day => weekdays[day]).join(' ')} · ${job.time} น.`);
+        addJobCell(row, job.profile_name || 'ไม่พบ Profile', `${job.mode === 'miro_post' ? 'Post เอกสารจริง' : 'Simulate'} · ${scope}`);
+        addJobCell(row, job.next_at ? `${jobDate.format(job.next_at * 1000)} น.` : 'ปิดใช้งาน');
+        addJobCell(row, lastStatus || 'ยังไม่มีผล', last);
+
+        const edit = document.createElement('button');
+        edit.type = 'button';
+        edit.className = 'button secondary miro-job-edit';
+        edit.textContent = 'แก้ไข';
+        edit.setAttribute('aria-label', `แก้ไข Job ${job.name}`);
+        edit.addEventListener('click', () => {
+          select.value = job.id;
+          loadJob();
+          jobForm.elements.time.focus();
+        });
+        row.insertCell().append(edit);
         return row;
       });
       jobTable.querySelector('tbody').replaceChildren(...rows);
