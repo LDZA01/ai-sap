@@ -343,8 +343,6 @@
     const disableJob = document.getElementById('miro-disable-job');
     const addButton = miroForm.querySelector('.add-button');
     const runProfile = miroForm.elements.profile_id;
-    const invoiceScope = miroForm.elements.invoice_scope;
-    const miroLimit = miroForm.elements.row_limit;
     const editProfile = profileForm.elements.id;
     let profiles = [];
     let jobs = [];
@@ -356,12 +354,24 @@
     const jsonOptions = (method, value) => ({method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(value)});
     const setMiroButton = () => { addButton.disabled = submittingMiro || !sourceConfigured || !runProfile.value; };
 
-    const showMiroLimit = () => {
-      miroLimit.disabled = invoiceScope.value === 'all';
-      miroLimit.closest('label').hidden = miroLimit.disabled;
-    };
-    invoiceScope.addEventListener('change', showMiroLimit);
-    showMiroLimit();
+
+    function updateInvoiceLimit(form) {
+      const {invoice_scope: scope, row_limit: limit} = form.elements;
+      limit.disabled = scope.value === 'all';
+      limit.closest('label').hidden = limit.disabled;
+    }
+
+    function miroRunData(form) {
+      const {invoice_scope: scope, row_limit: limit, ...data} = Object.fromEntries(new FormData(form));
+      data.row_limit = scope === 'all' ? null : Number(limit);
+      return data;
+    }
+
+    const describeInvoiceScope = limit => limit === null ? 'สำหรับใบที่ยังไม่มีผลทั้งหมดในไฟล์' : `สูงสุด ${limit} ใบ`;
+    for (const form of [miroForm, jobForm]) {
+      form.elements.invoice_scope.addEventListener('change', () => updateInvoiceLimit(form));
+      updateInvoiceLimit(form);
+    }
 
     function refreshMiroSettings(settings) {
       settingsForm.elements.source_folder.value = settings.source_folder;
@@ -444,13 +454,10 @@
     miroForm.addEventListener('submit', async event => {
       event.preventDefault();
       if (submittingMiro || addButton.disabled || !miroForm.reportValidity()) return;
-      const data = Object.fromEntries(new FormData(miroForm));
-      const allInvoices = invoiceScope.value === 'all';
-      delete data.invoice_scope;
-      data.row_limit = allInvoices ? null : Number(data.row_limit);
+      const data = miroRunData(miroForm);
       if (data.mode === 'miro_post') {
         const label = runProfile.selectedOptions[0].textContent;
-        const scope = allInvoices ? 'สำหรับใบที่ยังไม่มีผลทั้งหมดในไฟล์' : `สูงสุด ${data.row_limit} ใบ`;
+        const scope = describeInvoiceScope(data.row_limit);
         if (!window.confirm(`เพิ่มงาน Post เอกสารจริงใน ${label} ${scope} ใช่ไหม?\n\nเมื่อบันทึกผลครบตามที่เลือก โปรแกรมจะลบ STOInvoice.xlsx จาก Source Folder และเก็บสำเนาทั้งไฟล์ไว้ใน Destination Folder`)) return;
         data.post_confirmed = true;
       }
@@ -488,7 +495,9 @@
       jobForm.elements.profile_id.value = saved?.profile_id || '';
       jobForm.elements.time.value = saved?.time || '';
       jobForm.elements.mode.value = saved?.mode || 'miro_simulate';
-      jobForm.elements.row_limit.value = saved?.row_limit || 3;
+      jobForm.elements.invoice_scope.value = saved?.row_limit === null ? 'all' : 'limited';
+      jobForm.elements.row_limit.value = saved?.row_limit ?? 3;
+      updateInvoiceLimit(jobForm);
       jobForm.elements.enabled.checked = Boolean(saved?.enabled);
       const days = new Set(saved?.days || [0, 1, 2, 3, 4]);
       for (const input of jobForm.querySelectorAll('[name="days"]')) input.checked = days.has(Number(input.value));
@@ -513,9 +522,10 @@
         const lastStatus = {queued: 'เพิ่มเข้าคิวแล้ว', waiting: 'รอไฟล์หรือการตั้งค่า', missed: 'ข้ามรอบนี้', cancelled: 'หยุด Job'}[job.last_status];
         const last = [job.last_slot ? jobDate.format(job.last_slot * 1000) : '', lastStatus,
           job.last_task_seq ? 'Task #' + job.last_task_seq : '', job.last_detail].filter(Boolean).join(' · ');
+        const scope = job.row_limit === null ? 'ทั้งหมด' : `${job.row_limit} ใบ`;
         for (const text of [
           `${job.name} · ${job.days.map(day => weekdays[day]).join(' ')} ${job.time}`,
-          `${job.profile_name || 'ไม่พบ Profile'} · ${job.mode === 'miro_post' ? 'Post' : 'Simulate'} · ${job.row_limit} ใบ`,
+          `${job.profile_name || 'ไม่พบ Profile'} · ${job.mode === 'miro_post' ? 'Post' : 'Simulate'} · ${scope}`,
           job.next_at ? jobDate.format(job.next_at * 1000) : 'ปิดใช้งาน', last || '—',
         ]) {
           const cell = document.createElement('td');
@@ -542,15 +552,15 @@
     jobForm.addEventListener('submit', async event => {
       event.preventDefault();
       if (savingJob || !jobForm.reportValidity()) return;
-      const data = Object.fromEntries(new FormData(jobForm));
+      const data = miroRunData(jobForm);
       const selectedDays = Array.from(jobForm.querySelectorAll('[name="days"]:checked'));
       data.days = selectedDays.map(input => Number(input.value));
       if (!data.days.length) { notice(jobForm, 'เลือกอย่างน้อยหนึ่งวันสำหรับ MIRO Job', true); return; }
-      data.row_limit = Number(data.row_limit);
       data.enabled = jobForm.elements.enabled.checked;
       if (data.enabled && data.mode === 'miro_post') {
         const profile = jobForm.elements.profile_id.selectedOptions[0].textContent;
-        if (!window.confirm(`เปิด Job เพื่อ Post เอกสารจริงอัตโนมัติใน ${profile} เวลา ${data.time} ตามวันที่เลือกหรือไม่?\n\nเมื่อ Post ครบตามจำนวนที่เลือก โปรแกรมจะลบไฟล์จาก Input`)) return;
+        const scope = describeInvoiceScope(data.row_limit);
+        if (!window.confirm(`เปิด Job เพื่อ Post เอกสารจริงอัตโนมัติใน ${profile} ${scope} เวลา ${data.time} ตามวันที่เลือกหรือไม่?\n\nเมื่อบันทึกผลครบตามที่เลือก โปรแกรมจะลบไฟล์จาก Input`)) return;
         data.post_confirmed = true;
       }
       savingJob = true;
