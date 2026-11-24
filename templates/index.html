@@ -301,11 +301,14 @@
       <details class="upload-panel miro-config">
         <summary>MIRO Jobs · เพิ่มเข้าคิวตามเวลา</summary>
         <form id="miro-job-form">
-          <div class="form-grid">
+          <div class="form-grid miro-job-grid">
             <label>MIRO Job <select name="id"></select></label>
             <label>ชื่อ Job <input name="name" type="text" maxlength="80" required></label>
             <label>SAP Profile <select name="profile_id" required></select></label>
-            <label>เวลา (ประเทศไทย) <input name="time" type="time" step="60" required></label>
+            <label>เวลา (ประเทศไทย)
+              <input name="time" type="text" maxlength="5" placeholder="21:00" pattern="(?:[01][0-9]|2[0-3]):[0-5][0-9]" aria-describedby="miro-job-time-format" required>
+              <span class="field-note" id="miro-job-time-format">รูปแบบ 24 ชั่วโมง เช่น 21:00</span>
+            </label>
             <label>โหมด <select name="mode"><option value="miro_simulate">Simulate</option><option value="miro_post">Post เอกสารจริง</option></select></label>
             <label>รายการที่จะทำ <select name="invoice_scope"><option value="limited">ระบุจำนวนใบ</option><option value="all">ทั้งหมด</option></select></label>
             <label>จำนวนใบ <input name="row_limit" type="number" value="3" min="1" max="1048575" required></label>
@@ -328,9 +331,9 @@
           </div>
           <p class="form-notice notice" role="status" hidden></p>
         </form>
-        <div id="miro-job-table" class="table-wrap" hidden>
-          <table>
-            <thead><tr><th>Job</th><th>Profile / โหมด</th><th>เวลารอบถัดไป</th><th>ผลล่าสุด</th></tr></thead>
+        <div id="miro-job-table" class="table-wrap" role="region" aria-label="รายการ MIRO Jobs" tabindex="0" hidden>
+          <table aria-label="ตาราง MIRO Jobs">
+            <thead><tr><th scope="col">Job / ตารางเวลา</th><th scope="col">Profile / โหมด</th><th scope="col">รอบถัดไป</th><th scope="col">ผลล่าสุด</th><th scope="col">จัดการ</th></tr></thead>
             <tbody></tbody>
           </table>
         </div>
