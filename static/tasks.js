@@ -368,6 +368,8 @@
     const disableJob = document.getElementById('miro-disable-job');
     const addButton = miroForm.querySelector('.add-button');
     const runProfile = miroForm.elements.profile_id;
+    const invoiceScope = miroForm.elements.invoice_scope;
+    const miroLimit = miroForm.elements.row_limit;
     const editProfile = profileForm.elements.id;
     let profiles = [];
     let jobs = [];
@@ -378,6 +380,13 @@
 
     const jsonOptions = (method, value) => ({method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(value)});
     const setMiroButton = () => { addButton.disabled = submittingMiro || !sourceConfigured || !runProfile.value; };
+
+    const showMiroLimit = () => {
+      miroLimit.disabled = invoiceScope.value === 'all';
+      miroLimit.closest('label').hidden = miroLimit.disabled;
+    };
+    invoiceScope.addEventListener('change', showMiroLimit);
+    showMiroLimit();
 
     function refreshMiroSettings(settings) {
       settingsForm.elements.source_folder.value = settings.source_folder;
@@ -461,10 +470,13 @@
       event.preventDefault();
       if (submittingMiro || addButton.disabled || !miroForm.reportValidity()) return;
       const data = Object.fromEntries(new FormData(miroForm));
-      data.row_limit = Number(data.row_limit);
+      const allInvoices = invoiceScope.value === 'all';
+      delete data.invoice_scope;
+      data.row_limit = allInvoices ? null : Number(data.row_limit);
       if (data.mode === 'miro_post') {
         const label = runProfile.selectedOptions[0].textContent;
-        if (!window.confirm(`เพิ่มงาน Post เอกสารจริงใน ${label} สูงสุด ${data.row_limit} ใบหรือไม่?\n\nเมื่อบันทึกผลครบตามจำนวนที่เลือก โปรแกรมจะลบ STOInvoice.xlsx จาก Source Folder และเก็บสำเนาทั้งไฟล์ไว้ใน Destination Folder`)) return;
+        const scope = allInvoices ? 'สำหรับใบที่ยังไม่มีผลทั้งหมดในไฟล์' : `สูงสุด ${data.row_limit} ใบ`;
+        if (!window.confirm(`เพิ่มงาน Post เอกสารจริงใน ${label} ${scope} ใช่ไหม?\n\nเมื่อบันทึกผลครบตามที่เลือก โปรแกรมจะลบ STOInvoice.xlsx จาก Source Folder และเก็บสำเนาทั้งไฟล์ไว้ใน Destination Folder`)) return;
         data.post_confirmed = true;
       }
       if (!miroRequestKey) {

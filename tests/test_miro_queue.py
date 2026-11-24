@@ -189,6 +189,25 @@ class MiroQueueTests(unittest.TestCase):
                 else:
                     self.assertEqual(self.queue.store.miro_post_attempt(('PRD', '240', '3030', 'INVOICE-2')), (None, None))
 
+    def test_manual_post_all_processes_every_pending_invoice(self):
+        options = {'profile_id': self.profile['id'], 'request_key': uuid4().hex, 'mode': 'miro_post'}
+        self.assertEqual(self.request('POST', '/api/tasks/miro', {**options, 'post_confirmed': True})[0], 422)
+        self.assertEqual(self.request('POST', '/api/tasks/miro', {**options, 'row_limit': None})[0], 422)
+        status, payload = self.request('POST', '/api/tasks/miro', {**options, 'row_limit': None, 'post_confirmed': True})
+        self.assertEqual(status, 201, payload)
+        task_id = json.loads(payload)['job_id']
+        self.assertEqual(json.loads(payload)['task']['total'], 5)
+        self.assertIsNone(json.loads(payload)['task']['row_limit'])
+        connect, credentials, enter, post, home = self.fixtures()
+        with connect, credentials, enter, post as sap_post, home:
+            self.queue.pause(False)
+            wait_for(lambda: self.queue.store.get(task_id)['state'] not in ('queued', 'running'), 15)
+            self.assertEqual(sap_post.call_count, 4)
+        task = json.loads(self.request('GET', f'/api/tasks/{task_id}')[1])
+        self.assertEqual((task['state'], task['success'], task['skipped']), ('completed', 4, 1))
+        self.assertFalse(self.workbook.exists())
+        self.assertEqual((self.destination / task_id / 'snapshot.xlsx').read_bytes(), self.original)
+
     def test_replaced_input_is_never_processed(self):
         task = self.submit()
         self.workbook.write_bytes(b'replacement report')
