@@ -17,6 +17,10 @@ def initialize_miro(connection):
             id INTEGER PRIMARY KEY CHECK(id=1), source_folder TEXT NOT NULL,
             destination_folder TEXT NOT NULL, protected_webhook BLOB
         );
+        CREATE TABLE IF NOT EXISTS miro_sharepoint_output (
+            id INTEGER PRIMARY KEY CHECK(id=1) REFERENCES miro_settings(id) ON DELETE CASCADE,
+            destination_folder TEXT NOT NULL, output_url TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS miro_jobs (
             task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
             request_key TEXT NOT NULL UNIQUE, intent TEXT NOT NULL,
@@ -40,16 +44,23 @@ def initialize_miro(connection):
 class MiroStore:
     def miro_settings(self):
         with self.connection() as db:
-            record = db.execute('SELECT * FROM miro_settings WHERE id=1').fetchone()
+            record = db.execute('''SELECT settings.*, COALESCE(sharepoint.output_url,'') AS sharepoint_output_url
+                FROM miro_settings settings LEFT JOIN miro_sharepoint_output sharepoint
+                    ON sharepoint.id=settings.id AND sharepoint.destination_folder=settings.destination_folder
+                WHERE settings.id=1''').fetchone()
         return dict(record) if record else None
 
-    def save_miro_settings(self, source, destination, *, webhook=None, clear_webhook=False):
+    def save_miro_settings(self, source, destination, *, webhook=None, clear_webhook=False, sharepoint_output_url=None):
         with self.connection() as db:
             db.execute('''INSERT INTO miro_settings VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET
                 source_folder=excluded.source_folder, destination_folder=excluded.destination_folder,
                 protected_webhook=CASE WHEN ? THEN NULL
                     ELSE COALESCE(excluded.protected_webhook,miro_settings.protected_webhook) END''',
                 (source, destination, webhook, clear_webhook))
+            if sharepoint_output_url is not None:
+                db.execute('''INSERT INTO miro_sharepoint_output (id,destination_folder,output_url) VALUES(1,?,?)
+                    ON CONFLICT(id) DO UPDATE SET destination_folder=excluded.destination_folder,
+                        output_url=excluded.output_url''', (destination, sharepoint_output_url))
 
     @staticmethod
     def _miro_profile(row):

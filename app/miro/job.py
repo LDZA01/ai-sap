@@ -46,6 +46,7 @@ def prepare_miro_intent(store, options, origin):
     invoices = MiroRunner.select_invoices(BytesIO(payload), limit=options['row_limit'], prepared=False)
     return {'options': options, 'profile_revision': profile['revision'], 'source_folder': str(source),
             'destination_folder': str(destination), 'source_sha256': sha256(payload).hexdigest(),
+            'sharepoint_output_url': saved.get('sharepoint_output_url', ''),
             'web_origin': origin}, len(invoices)
 
 

@@ -20,6 +20,7 @@ from app.main import create_app
 from app.models import SapConfig
 from app.task_queue import TaskQueue
 from app.task_store import TaskStore
+from app.miro.delivery import validate_sharepoint_output
 from app.miro.flow import DevMiroOutcome
 from app.miro.job import prepare_miro_intent
 from app.miro.posting import MiroPostUnconfirmed
@@ -177,6 +178,41 @@ class MiroQueueTests(unittest.TestCase):
         self.assertTrue(report['body'][-1]['wrap'])
         self.assertEqual(self.queue.store.miro_post_attempt(('PRD', '240', '3030', 'INVOICE-2')), ('5100000002', '2026'))
 
+    def test_teams_uses_the_sharepoint_output_saved_when_the_task_was_queued(self):
+        folder_url = 'https://tenant.sharepoint.com/sites/Finance/Shared%20Documents/MIRO%20%26%20AP/Output'
+        library_view = ('https://tenant.sharepoint.com/sites/Finance/Shared%20Documents/Forms/AllItems.aspx'
+                        '?id=%2Fsites%2FFinance%2FShared%20Documents%2FMIRO%20%26%20AP%2FOutput&share=old-token')
+        config = {'source_folder': str(self.source), 'destination_folder': str(self.destination)}
+        status, result = self.request('PUT', '/api/miro/config', {
+            **config, 'sharepoint_output_url': library_view,
+            'webhook_url': 'https://example.api.powerplatform.com/workflow?sig=test-only',
+        })
+        self.assertEqual(status, 200, result)
+        self.assertEqual(json.loads(result)['sharepoint_output_url'], folder_url)
+        self.assertNotIn(b'old-token', result)
+        self.assertEqual(self.request('PUT', '/api/miro/config', config)[0], 200)
+        self.assertEqual(self.queue.store.miro_settings()['sharepoint_output_url'], folder_url)
+
+        miro = self.submit('miro_simulate')
+        status, result = self.request('PUT', '/api/miro/config', {**config, 'sharepoint_output_url': ''})
+        self.assertEqual(status, 200, result)
+        self.assertEqual(json.loads(result)['sharepoint_output_url'], '')
+        self.assertTrue(json.loads(result)['teams_configured'])
+
+        connect, credentials, enter, post, home = self.fixtures()
+        with connect, credentials, enter, post, home, patch('app.miro.delivery.build_opener', return_value=MagicMock()) as http:
+            http.return_value.open.return_value.__enter__.return_value.status = 202
+            self.queue.pause(False)
+            wait_for(lambda: self.queue.store.miro_job(miro['id'])['delivery_status'] == 'sent', 15)
+            notification = json.loads(http.return_value.open.call_args.args[0].data)
+
+        report = notification['attachments'][0]['content']
+        expected = f'{folder_url}/{miro["id"]}/STOInvoice.xlsx?web=1'
+        self.assertEqual(report['actions'][0]['url'], expected)
+        self.assertEqual(report['body'][-1]['text'], expected)
+        self.assertTrue((self.destination / miro['id'] / 'STOInvoice.xlsx').is_file())
+        self.assertEqual(self.workbook.read_bytes(), self.original)
+
     def test_scheduled_skip_report_reaches_teams_when_sap_closure_is_unverified(self):
         status, payload = self.request('PUT', '/api/miro/config', {
             'source_folder': str(self.source), 'destination_folder': str(self.destination),
@@ -319,6 +355,41 @@ class MiroCredentialTests(unittest.TestCase):
             for blob in (password.encode('utf-16-le'), password):
                 read.return_value = {'UserName': profile['username'], 'CredentialBlob': blob}
                 self.assertEqual(read_password(profile), password)
+
+
+class MiroSharePointTests(unittest.TestCase):
+    def test_accepts_folder_urls_and_rejects_unusable_links(self):
+        folder = 'https://tenant.sharepoint.com/sites/Finance/Shared%20Documents/Output'
+        self.assertEqual(validate_sharepoint_output(folder), folder)
+        self.assertEqual(validate_sharepoint_output(folder.replace('/sites/', '/:f:/r/sites/') + '?e=example'), folder)
+        for link in (folder.replace('https:', 'http:'), folder.replace('sharepoint.com', 'sharepoint.com.example.test'),
+                     folder + '/STOInvoice.xlsx', folder + '/%2e%2e/Elsewhere',
+                     'https://tenant.sharepoint.com/sites/Finance/Shared%20Documents/Forms/AllItems.aspx',
+                     'https://tenant.sharepoint.com/sites/Finance/Shared%20Documents/Forms/AllItems.aspx?id=%2F%2Fevil%2FOut'):
+            with self.subTest(link=link), self.assertRaises(ValueError):
+                validate_sharepoint_output(link)
+
+    def test_existing_miro_settings_keep_folders_and_webhook_after_migration(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'queue.sqlite3'
+            with closing(sqlite3.connect(path)) as db:
+                db.execute('CREATE TABLE miro_settings (id INTEGER PRIMARY KEY, source_folder TEXT NOT NULL, '
+                           'destination_folder TEXT NOT NULL, protected_webhook BLOB)')
+                db.execute('INSERT INTO miro_settings VALUES (1,?,?,?)', ('input', 'output', b'encrypted'))
+                db.commit()
+            store = TaskStore(path)
+            store.initialize()
+            store.initialize()
+            self.assertEqual(store.miro_settings(), {'id': 1, 'source_folder': 'input', 'destination_folder': 'output',
+                                                   'protected_webhook': b'encrypted', 'sharepoint_output_url': ''})
+            folder = 'https://tenant.sharepoint.com/sites/Finance/Shared%20Documents/Output'
+            store.save_miro_settings('input', 'output', sharepoint_output_url=folder)
+            self.assertEqual(store.miro_settings()['sharepoint_output_url'], folder)
+            with store.connection() as db:
+                db.execute('''INSERT INTO miro_settings VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET
+                    destination_folder=excluded.destination_folder''', ('input', 'different-output', b'encrypted'))
+            self.assertEqual(store.miro_settings()['sharepoint_output_url'], '')
+            self.assertEqual(store.miro_settings()['protected_webhook'], b'encrypted')
 
 
 class MiroHistoryTests(unittest.TestCase):

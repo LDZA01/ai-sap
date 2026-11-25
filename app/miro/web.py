@@ -8,7 +8,7 @@ import re
 
 from fastapi import HTTPException, Request
 
-from app.miro.delivery import protect_webhook, validate_webhook, validate_web_origin
+from app.miro.delivery import protect_webhook, validate_sharepoint_output, validate_web_origin, validate_webhook
 from app.miro.profiles import save_password, validate_profile
 from app.miro.schedule import BANGKOK, schedule_settings, schedule_slot
 from app.miro.workbook import validate_folders, workbook_problem
@@ -45,6 +45,7 @@ async def miro_form(request):
 def public_settings(store):
     saved = store.miro_settings() or {}
     return {'source_folder': saved.get('source_folder', ''), 'destination_folder': saved.get('destination_folder', ''),
+            'sharepoint_output_url': saved.get('sharepoint_output_url', ''),
             'teams_configured': bool(saved.get('protected_webhook'))}
 
 
@@ -94,8 +95,16 @@ def register_miro_routes(application, queue, public_task):
             clear = value.get('clear_webhook', False)
             if not isinstance(webhook, str) or type(clear) is not bool or (clear and webhook):
                 raise ValueError('ระบุ Teams Webhook หรือล้างค่าเดิมอย่างใดอย่างหนึ่ง')
+            sharepoint = value.get('sharepoint_output_url')
+            if sharepoint is not None:
+                if not isinstance(sharepoint, str):
+                    raise ValueError('SharePoint Output URL ไม่ถูกต้อง')
+                sharepoint = sharepoint.strip()
+                if sharepoint:
+                    sharepoint = validate_sharepoint_output(sharepoint)
             secret = protect_webhook(validate_webhook(webhook.strip())) if webhook.strip() else None
-            store.save_miro_settings(str(source), str(destination), webhook=secret, clear_webhook=clear)
+            store.save_miro_settings(str(source), str(destination), webhook=secret, clear_webhook=clear,
+                                     sharepoint_output_url=sharepoint)
             return public_settings(store)
 
         try:

@@ -280,6 +280,10 @@
             <label>Source Folder <input name="source_folder" type="text" required></label>
             <label>Destination Folder <input name="destination_folder" type="text" required></label>
             <label>Teams Workflow Webhook <input name="webhook_url" type="password" autocomplete="off"></label>
+            <label class="miro-sharepoint-field">SharePoint Output URL
+              <input name="sharepoint_output_url" type="url" maxlength="4096" placeholder="https://tenant.sharepoint.com/.../Output">
+              <span class="field-note">ใช้ URL ของโฟลเดอร์เดียวกับ Destination Folder สำหรับลิงก์ใน Teams</span>
+            </label>
           </div>
           <div class="form-footer">
             <label class="miro-inline-choice"><input name="clear_webhook" type="checkbox"> ล้าง Webhook ที่บันทึกไว้</label>

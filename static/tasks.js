@@ -401,6 +401,7 @@
     function refreshMiroSettings(settings) {
       settingsForm.elements.source_folder.value = settings.source_folder;
       settingsForm.elements.destination_folder.value = settings.destination_folder;
+      settingsForm.elements.sharepoint_output_url.value = settings.sharepoint_output_url || '';
       settingsForm.elements.webhook_url.value = '';
       settingsForm.elements.webhook_url.placeholder = settings.teams_configured ? 'บันทึกแล้ว · เว้นว่างเพื่อใช้ค่าเดิม' : 'วาง Webhook จาก Teams Workflows';
       settingsForm.elements.clear_webhook.checked = false;
