@@ -93,6 +93,8 @@ def send_result(run):
                     {'type': 'TextBlock', 'text': f'Pass {run["passed"]} | Error {run["errors"]} | Skip {run["skipped"]}',
                      'wrap': True},
                     {'type': 'TextBlock', 'text': f'โฟลเดอร์ผลลัพธ์ {folder}', 'wrap': True},
+                    {'type': 'TextBlock', 'text': 'ลิงก์ดาวน์โหลดโดยตรง', 'weight': 'Bolder', 'wrap': True},
+                    {'type': 'TextBlock', 'text': download_url, 'wrap': True, 'spacing': 'Small', 'size': 'Small'},
                 ],
                 'actions': [{'type': 'Action.OpenUrl', 'title': 'ดาวน์โหลด STOInvoice.xlsx', 'url': download_url}],
             },
