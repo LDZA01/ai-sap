@@ -53,7 +53,7 @@ class Session(FakeSession):
         super().__init__(**options)
         self.fields[AGENT_ID] = Control()
         self.radio.Text = ZPDA_KEY_COMBINATION
-        self.wrong_radio = Control('Customer/Material', 'GuiRadioButton')
+        self.wrong_radio = Control('Customer/Agent/Material', 'GuiRadioButton')
         self.key_popup.Children = Collection([self.wrong_radio, self.radio])
         self.after_enter = None
 
@@ -69,8 +69,8 @@ class Session(FakeSession):
             if self.after_enter: self.after_enter(self)
 
     def findById(self, path, required=True):
-        if path == REFERENCE_ID or 'KPEIN[' in path or 'KMEIN[' in path:
-            raise AssertionError('ZPDA must use Agent and SAP discount defaults')
+        if path in {REFERENCE_ID, AGENT_ID} or 'KPEIN[' in path or 'KMEIN[' in path:
+            raise AssertionError('ZPDA Customer/Material does not use Agent/Reference or price basis inputs')
         field = super().findById(path, required)
         if ('KONWA[' in path or 'KRECH[' in path) and isinstance(field, Cell):
             return ReadOnlyCell(field.session, field.key)
@@ -92,17 +92,18 @@ class ZpdaTests(unittest.TestCase):
 
     def test_template_and_headers(self):
         path = source(self.root); item = self.read(path)[0]
-        self.assertEqual((item.customer, item.agent, item.reference), ('00102860', '00020000', ''))
+        self.assertEqual((item.customer, item.agent, item.reference), ('00102860', '', ''))
         self.assertEqual((item.unit, item.calculation_type, item.currency), ('%', 'A', ''))
         book = load_workbook(path); sheet = book['ZPDA']
         self.assertEqual((sheet['B3'].value, sheet.freeze_panes), ('ZPDA', 'A11'))
+        self.assertIsNone(sheet['A5'].value)
         self.assertEqual([c.value for c in sheet[10]][:4], ['Material', 'Amount', 'Valid From', 'Valid To'])
         self.assertEqual(sheet['A10'].font.sz, sheet['A11'].font.sz)
         book.close()
 
     def test_invalid_input_matrix(self):
-        cases = [('B2','/nME12'), ('B3','ZPDI'), ('A4','Customer'), ('B4',None), ('B5',None),
-                 ('B5','=1+1'), ('B4',True), ('B5','#N/A'), ('A10','wrong'), ('A11',None),
+        cases = [('B2','/nME12'), ('B3','ZPDI'), ('A4','Customer'), ('B4',None),
+                 ('B4','=1+1'), ('B4',True), ('B4','#N/A'), ('A10','wrong'), ('A11',None),
                  ('B11',None), ('B11',-1), ('B11','NaN'), ('B11',True), ('A11','=1+1'),
                  ('C11','bad-date'), ('D11','01.01.2020')]
         for coord, value in cases:
@@ -112,10 +113,10 @@ class ZpdaTests(unittest.TestCase):
 
     def test_numeric_padding_and_blank_rows_limit(self):
         path = source(self.root,3); book = load_workbook(path); sheet=book['ZPDA']
-        sheet['B5']=20000; sheet['B5'].number_format='00000000'
+        sheet['B4']=20000; sheet['B4'].number_format='00000000'
         sheet.insert_rows(12); book.save(path); book.close()
         items = self.read(path,2)
-        self.assertEqual((items[0].agent, [i.row_number for i in items]), ('00020000',[11,13]))
+        self.assertEqual((items[0].customer, [i.row_number for i in items]), ('00020000',[11,13]))
         with self.assertRaises(ValueError): self.read(path,0)
 
     def test_overlapping_duplicate_material_rejected(self):
@@ -129,7 +130,7 @@ class ZpdaTests(unittest.TestCase):
         if not path.exists(): self.skipTest('Source workbook unavailable')
         before=hashlib.sha256(path.read_bytes()).hexdigest(); items=self.read(path)
         self.assertEqual(len(items),8)
-        self.assertEqual((items[0].customer,items[0].agent,items[0].amount),('102860','102860','5'))
+        self.assertEqual((items[0].customer,items[0].agent,items[0].amount),('102860','','5'))
         output=self.root/'result.xlsx'; writer=PricingStatusWriter(path,output,format_name='zpda')
         for item in items:
             item.upload_status,item.saved_fingerprint='Success',item.fingerprint(); writer.set_item_status(item)
@@ -157,18 +158,24 @@ class ZpdaTests(unittest.TestCase):
         with self.assertRaises(PricingRowError):self.batch(items,sap)
         self.assertEqual(sap.session.saves,0)
 
-    def test_agent_fingerprint_and_retry_states(self):
+    def test_customer_fingerprint_and_retry_states(self):
         item=self.read(source(self.root))[0]
+        old_values=[item.format_name,item.processing_status,item.unit,
+                    *(getattr(item,name) for name in ('customer','reference','material','amount','currency','per','uom','valid_from','valid_to')),
+                    '00020000',item.calculation_type]
+        item.upload_status='Success'
+        item.saved_fingerprint=hashlib.sha256(json.dumps(old_values,ensure_ascii=False).encode('utf-8')).hexdigest()
+        self.assertTrue(item.requires_review())
         item.upload_status,item.saved_fingerprint='Success',item.fingerprint()
         self.assertTrue(item.already_saved())
-        item.agent='30000'; self.assertTrue(item.requires_review())
+        item.customer='30000'; self.assertTrue(item.requires_review())
         item.upload_status='Error';self.assertFalse(item.requires_review())
         item.upload_status='Processing';self.assertTrue(item.requires_review())
 
     def test_sixty_rows_sorted_paging_one_save(self):
         items=self.read(source(self.root,60));sap,result=self.batch(items,self.sap(visible=4,capacity=64,sort_on_enter=True))
         self.assertEqual((sap.opens,sap.session.saves,result.status),(1,1,'S'))
-        self.assertEqual(sap.session.fields[AGENT_ID].Text,'00020000')
+        self.assertEqual(sap.session.fields[AGENT_ID].Text,'')
         self.assertEqual(sap.session.fields[CUSTOMER_ID].Text,'00102860')
         self.assertEqual(sap.session.fields[CONDITION_ID].Text,'ZPDA')
         self.assertTrue(sap.session.radio.Selected);self.assertFalse(sap.session.wrong_radio.Selected)
@@ -200,11 +207,11 @@ class ZpdaTests(unittest.TestCase):
 
     def test_headers_and_length_guard(self):
         items=self.read(source(self.root,2))
-        with self.assertRaises(PricingRowError):self.batch([items[0],replace(items[1],agent='OTHER')])
-        sap=self.sap();sap.session.fields[AGENT_ID].MaxLength=3
+        with self.assertRaises(PricingRowError):self.batch([items[0],replace(items[1],customer='OTHER')])
+        sap=self.sap();sap.session.fields[CUSTOMER_ID].MaxLength=3
         with self.assertRaisesRegex(PricingRowError,'length'):self.batch(items,sap)
         self.assertEqual(sap.session.saves,0)
-        sap=self.sap();sap.session.after_enter=lambda s:setattr(s.fields[AGENT_ID],'Text','OTHER')
+        sap=self.sap();sap.session.after_enter=lambda s:setattr(s.fields[CUSTOMER_ID],'Text','OTHER')
         with self.assertRaises(PricingRowError):self.batch(items,sap)
         self.assertEqual(sap.session.saves,0)
 
@@ -248,6 +255,6 @@ class ZpdaTests(unittest.TestCase):
         status,payload=asyncio.run(asgi_request(app,'POST','/api/tasks/pricing',body(),mime));self.assertEqual(status,201)
         self.assertEqual(queue.store.get(json.loads(payload)['job_id'])['format_name'],'zpda')
         status,payload=asyncio.run(asgi_request(app,'GET','/api/templates/zpda'));self.assertEqual(status,200);self.assertTrue(payload.startswith(b'PK'))
-        status,payload=asyncio.run(asgi_request(app,'GET','/'));self.assertEqual(status,200);self.assertIn(b'Customer/Agent/Material',payload)
-        edit(path,{'B5':None})
+        status,payload=asyncio.run(asgi_request(app,'GET','/'));self.assertEqual(status,200);self.assertIn(b'data-combination="Customer/Material"',payload)
+        edit(path,{'B4':None})
         self.assertEqual(asyncio.run(asgi_request(app,'POST','/api/tasks/pricing',body(),mime))[0],422)

@@ -27,6 +27,7 @@ MFB_KEYS = ("product_type", "product_category", "emission", "thickness", "width"
 MFB_FORMATS = frozenset({ZPL1_MFB_FORMAT, ZPL3_MFB_FORMAT})
 HPL_FORMATS = frozenset({ZPL1_FORMAT, ZPL3_FORMAT})
 ZPL1_KEYS = ("product_type", "hpl_plate", "hpl_thickness", "hpl_width", "hpl_length", "hpl_color_group")
+ZPL3_HPL_KEYS = ("product_type", "hpl_pf_grade", "hpl_plate", "hpl_thickness", "hpl_width", "hpl_length", "hpl_color_group", "special")
 COMPOSITE_FORMATS = HPL_FORMATS | MFB_FORMATS | {ZPDI_FORMAT}
 SHEET_NAME = "ZP02_Upload"
 ZPD6_SHEET = "ZPD6 - Cust - Ref"
@@ -90,6 +91,7 @@ class PricingItem:
     price_group: str = ""
     customer_group: str = ""
     agent: str = ""
+    hpl_pf_grade: str = ""
 
     @property
     def display_identifier(self):
@@ -99,7 +101,8 @@ class PricingItem:
             fields = MFB_KEYS if self.format_name == ZPL3_MFB_FORMAT else MFB_KEYS[:-1]
             return " / ".join(getattr(self, name) for name in fields if getattr(self, name))
         if self.format_name in HPL_FORMATS:
-            return " / ".join(getattr(self, name) for name in ZPL1_KEYS)
+            fields = ZPL3_HPL_KEYS if self.format_name == ZPL3_FORMAT else ZPL1_KEYS
+            return " / ".join(getattr(self, name) for name in fields if getattr(self, name))
         return self.reference if self.format_name == ZPD6_FORMAT else self.material
 
     def fingerprint(self) -> str:
@@ -112,7 +115,8 @@ class PricingItem:
         if self.format_name in HPL_FORMATS:
             values.extend(getattr(self, name) for name in ZPL1_KEYS)
         if self.format_name == ZPL3_FORMAT:
-            values.append(self.calculation_type)
+            values.extend(["HPL-Cust/Your Ref./Prd.Type/Plate/Thick/W/L/ColGrp/SPC",
+                           self.hpl_pf_grade, self.special, self.calculation_type])
         if self.format_name == ZPL3_MFB_FORMAT:
             values.extend([*(getattr(self, name) for name in MFB_KEYS), self.calculation_type])
         if self.format_name == ZPL1_MFB_FORMAT:
@@ -120,7 +124,9 @@ class PricingItem:
         if self.format_name == ZPDI_FORMAT:
             values.extend([*(getattr(self, name) for name in ZPDI_KEYS), self.calculation_type])
         if self.format_name == ZPDA_FORMAT:
-            values.extend([self.agent, self.calculation_type])
+            # Bind results to the new access key; old Agent-based Success files
+            # must be reviewed instead of being treated as the same condition.
+            values.extend(["Customer/Material", self.calculation_type])
         return hashlib.sha256(json.dumps(values, ensure_ascii=False).encode("utf-8")).hexdigest()
 
     def already_saved(self) -> bool:

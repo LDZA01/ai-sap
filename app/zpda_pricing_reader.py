@@ -1,4 +1,4 @@
-"""ZPDA Customer/Agent/Material data; workbook macros are never executed."""
+"""ZPDA Customer/Material data; workbook macros are never executed."""
 from pathlib import Path
 
 from openpyxl import load_workbook
@@ -23,7 +23,8 @@ def load_zpda(path: Path, limit: int | None = None) -> list[PricingItem]:
                     or _text(sheet.cell(row, 2).value).casefold() not in allowed):
                 raise ValueError(f"ZPDA requires {label} in A{row} and {'VK11' if row == 2 else 'ZPDA'} in B{row}")
         headers = {}
-        for row, label, field in ((4, "Customer No.", "customer"), (5, "Agent", "agent")):
+        # Old Agent cells are not part of Customer/Material and are not consumed.
+        for row, label, field in ((4, "Customer No.", "customer"),):
             cell = sheet.cell(row, 2)
             if (_text(sheet.cell(row, 1).value).casefold() != label.casefold()
                     or cell.data_type in {"e", "f"} or isinstance(cell.value, bool)

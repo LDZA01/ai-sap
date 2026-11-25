@@ -228,8 +228,8 @@ class MaterialTests(unittest.TestCase):
                         'color group':'H001' if format_name=='zpl3' else '1002','amount':499,'valid from':'01.01.2026','valid to':'31.12.2026'}
                 for cell in sheet[3]:
                     if cell.value in values:sheet.cell(4,cell.column,values[cell.value])
-                if format_name=='zpl3_mfb':sheet['B1'],sheet['B2']='00301955','000REF'
-                else:self.assertNotIn('HPL PF Grade',[c.value for c in sheet[3]])
+                sheet['B1'],sheet['B2']='00301955','000REF'
+                if format_name=='zpl3':self.assertIn('HPL PF Grade',[c.value for c in sheet[3]])
                 book.save(path);book.close()
                 item=load_pricing(path,format_name=format_name)[0]
                 self.assertEqual(item.amount,'499')
