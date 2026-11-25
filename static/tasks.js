@@ -8,12 +8,12 @@
   const activeStates = new Set(['queued', 'running', 'stopping']);
   formats.zp02 = 'ZP02 – Customer / Your Reference / Material · VK11';
   formats.zpd6 = 'ZPD6 – Customer / Your Reference · VK11';
-  formats.zpda = 'ZPDA – Customer / Agent / Material · VK11';
+  formats.zpda = 'ZPDA – Customer / Material · VK11';
   formats.zpl3_material = 'ZPL3 – Material · VK11';
   formats.zpdi = 'ZPDI – Price Grp / Cust.Group / Prd.Type / Prd.Cat / Emission / Color.Grp · VK11';
   formats.zpl1 = 'ZPL1 – HPL-Prd.Type / Plate / Thickness / Width(Ft) / Length(Ft) / ColorGrp · VK11';
   formats.zpl1_mfb = 'ZPL1 – Prd.Type / Prd.Cat / Emission / Thickness / W.(FT) / L.(FT) / Col.Grp · VK11';
-  formats.zpl3 = 'ZPL3 – HPL-Prd.Type / Plate / Thickness / Width(Ft) / Length(Ft) / ColorGrp · VK11';
+  formats.zpl3 = 'ZPL3 – HPL-Cust / Your Ref. / Prd.Type / Plate / Thick / W / L / ColGrp / SPC · VK11';
   formats.zpl3_mfb = 'ZPL3 – Cust / Your Ref. / Prd.Type / Prd.Cat / Emis / Thick / W. / L. / Col.Grp / SPC · VK11';
   const kinds = ['mm02', 'bom', 'pricing'];
   const tabHashes = {mm02: '#updates', bom: '#bom', pricing: '#pricing'};
@@ -216,7 +216,7 @@
         document.getElementById('pricing-layout-guide').textContent = material
           ? 'ชีต ZPL3-material · ข้อมูลเริ่ม A2 · Material / Amount / วันที่จำเป็น · THB / 1 PC · ไม่ใช้ Customer/Ref'
           : zpda
-          ? 'ชีต ZPDA · Customer B4 / Agent B5 จำเป็น · ข้อมูลเริ่มแถว 11 · Amount 5 = ส่วนลด 5% (SAP ใส่เครื่องหมายลบให้)'
+          ? 'ชีต ZPDA · Customer B4 จำเป็น · ไม่ใช้ Agent · ข้อมูลเริ่มแถว 11 · Amount 5 = ส่วนลด 5% (SAP ใส่เครื่องหมายลบให้)'
           : zpdi
           ? 'ชีต ZPDI · คีย์ 6 ช่อง · ข้อมูลเริ่มแถว 11 · Amount 30 = ส่วนลด 30% (SAP ใส่เครื่องหมายลบให้)'
           : zpl1mfb
@@ -224,7 +224,7 @@
           : mfb
           ? 'Template ใหม่: Customer B1 / Ref B2 · ข้อมูลเริ่ม A4 · รองรับไฟล์เดิมที่เริ่ม F4 · Special เว้นว่างได้'
           : zpl3
-          ? 'ชีต adjust HPL · Template ใหม่เริ่ม A4 · รองรับไฟล์เดิมที่เริ่ม F4 · ไม่ใช้ Customer/Ref · THB / 1 PC'
+          ? 'ชีต adjust HPL · Customer B1 / Ref B2 จำเป็น (ไฟล์เดิม G1/G2) · ข้อมูลเริ่ม A4 · PF Grade ว่างใช้ 0 · Special เว้นว่างได้ · THB / 1 PC'
           : zpl1
           ? 'ชีต ZPL1 · คีย์ HPL 6 ช่อง · ราคา 1 PC · ข้อมูลเริ่มแถว 11'
           : zpd6

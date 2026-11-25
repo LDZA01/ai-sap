@@ -256,18 +256,19 @@ halts the task and pauses the queue. Login failures and failures persisting resu
 also stop processing. ME12/MM02/BOM error policies are unchanged.
 Results use `_me15_result.xlsx`.
 
-### Sales Pricing — ZPDA Customer / Agent / Material (VK11)
+### Sales Pricing — ZPDA Customer / Material (VK11)
 
-Select **ZPDA – Customer / Agent / Material** and download its template.
+Select **ZPDA – Customer / Material** and download its template.
 Only the `ZPDA` sheet is read: `/nVK11` at B2, `ZPDA` at B3,
-Customer No. at B4, Agent at B5. Both header values are required.
+Customer No. at B4 is required. Agent at B5 in old templates is ignored;
+new templates omit Agent.
 Row 10 contains `Material`, `Amount`, `Valid From`, `Valid To`; data starts
 at row 11. Codes should be text. Formulas and Excel errors are rejected;
 macros are never executed. Amount 5 means a 5% discount: enter a nonnegative
 number, and SAP supplies the minus sign and percentage calculation defaults.
 
-The runner selects the exact `Customer/Agent/Material` radio label, fills
-Customer and Agent, validates table pages, then saves once after checking all
+The runner selects the exact `Customer/Material` radio label, fills
+Customer, validates table pages, then saves once after checking all
 retained material/date keys, amounts, `%` units, calculation type A and headers.
 Missing materials are reported individually and removed in place; remaining
 rows continue without restarting entry. Other validation errors block the
@@ -276,14 +277,15 @@ nonoverlapping dates, because QAS locks the key within one entry session.
 Known overlap dialogs use the existing authorised confirmation; uncertain
 Save outcomes require review and are never automatically replayed.
 Results download as `zpda_result.xlsx`; unchanged Success rows are skipped,
-Error rows can retry, and changing Customer/Agent invalidates the fingerprint.
+Error rows can retry, and changing Customer invalidates the fingerprint.
+Old Success fingerprints from Customer/Agent/Material require review because
+the selected access key has changed.
 
 Verification: ZPDA tests cover input validation, templates, API/queue, 60-row
 sorted paging, missing-material recovery, Stop, readback checks, Save dialogs,
-result reupload and source preservation. Isolated QAS tests checked the original
-8 rows, reversed order, an inserted nonexistent material, Stop, and the repeated
-key lock. All live tests discarded the entries and issued zero Save commands;
-actual business persistence was not tested.
+result reupload and source preservation. Earlier QAS checks used the former
+Customer/Agent/Material combination; the Customer/Material change has not yet
+been tested live or saved to SAP.
 
 ### Sales Pricing — ZPDI Price Group / Customer Group (VK11)
 
@@ -435,20 +437,22 @@ hash stayed unchanged. Save/unknown-dialog handling uses simulated SAP tests.
 
 ### Sales Pricing — ZPL3 HPL keys (VK11)
 
-Select **ZPL3 – HPL-Prd.Type / Plate / Thickness / Width(Ft) / Length(Ft) / ColorGrp**.
-This uses the exact HPL key combination, without Customer/Your Reference.
+Select **ZPL3 – HPL-Cust / Your Ref. / Prd.Type / Plate / Thick / W / L / ColGrp / SPC**.
+The runner selects the exact radio label
+`HPL-Cust/Your Ref./Prd.Type/Plate/Thick/W/L/ColGrp/SPC`.
 The input sheet is **`adjust HPL` only**: headers on row 3, data from row 4.
-New download templates start at column A with adjacent input columns and omit
-unused PF Grade/Special. Original F:X files remain supported; their A:D helper
-area and Customer/Ref in F1:G2 are not used.
+New templates start at column A with adjacent columns, Customer at B1 and
+Ref at B2 (both required). Original F:X files use Customer at G1 and Ref at
+G2; their A:D helper area is ignored. Existing compact templates must have
+Customer/Ref added or be replaced with a fresh download.
 
 Inputs are Product Type (F), Plate (H), Thickness (I), Width (J), Length (K),
 Color Group (L), Amount (Q), Valid From (W), Valid To (X). Codes preserve leading
 zeros. R/S/T accept THB / 1 / PC or blanks (the same defaults as the macro).
-Calculation Type in U accepts C or blank. This combination has no PF Grade or
-Special key: G must be 0/blank and P must be blank; other values are rejected.
-The download template uses the same positions, accepts SAP codes directly and
-does not require lookup/helper sheets.
+Calculation Type in U accepts C or blank. PF Grade (G in original files) is
+part of this SAP screen and defaults to 0 when blank; Special (P in original
+files) is now supported and may be blank. The compact template names both
+columns and accepts SAP codes directly without lookup/helper sheets.
 
 For the original formula-based workbook, recalculate and save in Excel before
 uploading. The reader uses saved formula results on `adjust HPL`; it never runs
@@ -457,22 +461,18 @@ rejected. Cached results can be stale if the workbook was not recalculated.
 Results export the consumed formula cells as values in `zpl3_result.xlsx` so
 reupload does not depend on formula caches. The original workbook is not edited.
 
-ZPL3 shares the HPL fields, paging, six-key/date verification and final single
-Save with ZPL1. Validity overlaps within the file are rejected per complete HPL
-key. Stop, recognised overlap replacement, reupload and review handling follow
-the existing pricing process.
+ZPL3 uses its own field mapping, including PF Grade at SAP column 1, Special
+at 10, Amount at 11 and dates at 17/18. It verifies all eight HPL key fields
+and dates before the shared final Save. ZPL1 retains its original combination
+and mapping. Validity overlaps are checked per complete HPL key. Stop,
+recognised overlap replacement, reupload and review handling follow the existing
+pricing process. Old Success fingerprints require review because the access
+key changed; PF Grade and Special are included in the new fingerprint.
 
-Verification: `tests/test_zpl3_pricing.py` covers the template/API, cached formulas,
-invalid inputs, six-field/date corruption, sorting/paging, Stop, warnings, uncertain
-Save, result reupload and ZPL1 compatibility. The local original XLSM round trip
-test runs only when that user file exists; otherwise it is skipped. The complete
-suite passed 101 tests with the original input available. In an isolated QAS
-session, all 60 original rows and the same 60 rows in reverse input order were
-filled and read back, including prices, dates and units. Single-row/default,
-Stop-during-entry and oversized-key cases were also checked. Save was blocked;
-unsaved inputs were discarded, the test session closed and the source hash
-remained unchanged. Live Save/overlap confirmation was not performed; that path
-is covered with simulated SAP in the automated suite.
+The new field mapping was inspected in an isolated QAS session without entering
+or saving data rows. Existing test fixtures were updated for Customer/Ref,
+PF Grade and Special. Tests and live data-entry validation have not been run
+for this combination change; previous live checks used the former combination.
 
 ### Sales Pricing — ZPL1 HPL Price List (VK11)
 

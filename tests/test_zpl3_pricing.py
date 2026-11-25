@@ -21,12 +21,13 @@ from app.input_templates import build_template
 from app.main import create_app
 from app.models import AppConfig, EmailConfig, RuntimeConfig, SapConfig
 from app.pricing_process import run_pricing_process
-from app.pricing_reader import PricingStatusWriter, ZPL1_KEYS, load_pricing
+from app.pricing_reader import PricingStatusWriter, ZPL1_KEYS, ZPL3_HPL_KEYS, load_pricing
 from app.sap_gui import SapMessage
 from app.task_queue import TaskQueue
 from app.vk11_pricing_runner import (
     CONDITION_ID, CUSTOMER_ID, REFERENCE_ID, TABLE_ID, ZPL1_KEY_COMBINATION,
-    ZPL1_VALUE_IDS, PricingBatchStopped, PricingRowError, PricingSaveUnconfirmedError,
+    ZPL1_VALUE_IDS, ZPL3_HPL_KEY_COMBINATION, ZPL3_HPL_VALUE_IDS,
+    PricingBatchStopped, PricingRowError, PricingSaveUnconfirmedError,
     Vk11PricingRunner,
 )
 from app.zpl3_pricing_reader import ZPL3_COLUMNS
@@ -45,8 +46,7 @@ def legacy_template(format_name):
     for name, column in {**inputs, 'Upload Status':25, 'Upload Message':26, 'Upload Fingerprint':27}.items():
         cell=sheet.cell(3,column,name)
         cell.font,cell.fill=styles.get(name,styles['Prd.type'])
-    if format_name == 'zpl3_mfb':
-        sheet['F1'],sheet['F2']='Customer','Ref'
+    sheet['F1'],sheet['F2']='Customer','Ref'
     sheet.freeze_panes='F4'
     output=BytesIO();book.save(output);book.close();return output.getvalue()
 
@@ -56,6 +56,7 @@ def source(root, count=1):
     path.write_bytes(legacy_template('zpl3'))
     book = load_workbook(path)
     sheet = book['adjust HPL']
+    sheet['G1'],sheet['G2']='00301955','000REF'
     for index in range(count):
         values = {'Prd.type': 'HPL', 'HPL PF Grade': 0, 'HPL plate': '09', 'thickness': 'A',
                   'width': 4, 'length': 8, 'color group': f'H{count-index:03}',
@@ -96,9 +97,10 @@ def formula_cache(path, coordinate, value, kind='str'):
 
 class HplSession(FakeSession):
     def __init__(self, **options):
+        self.legacy = options.pop('legacy', False)
         super().__init__(visible=options.pop('visible', 3), capacity=options.pop('capacity', 24), **options)
-        self.radio = Control(ZPL1_KEY_COMBINATION, 'GuiRadioButton')
-        self.wrong_radio = Control('HPL-Cust/Your Ref./Prd.Type/Plate/Thick/W/L/ColGrp/SPC', 'GuiRadioButton')
+        self.radio = Control(ZPL1_KEY_COMBINATION if self.legacy else ZPL3_HPL_KEY_COMBINATION, 'GuiRadioButton')
+        self.wrong_radio = Control(ZPL3_HPL_KEY_COMBINATION if self.legacy else ZPL1_KEY_COMBINATION, 'GuiRadioButton')
         self.key_popup = Control(kind='GuiModalWindow', children=[self.wrong_radio, self.radio])
         self.after_validation = None
 
@@ -108,7 +110,9 @@ class HplSession(FakeSession):
         self.dirty = False
         self.message = SapMessage('E', 'Invalid HPL key') if self.validation_error else SapMessage('', '')
         if not self.validation_error:
-            names = [suffix.split('[')[0] for suffix in list(ZPL1_VALUE_IDS.values())[:6]]
+            ids = ZPL1_VALUE_IDS if self.legacy else ZPL3_HPL_VALUE_IDS
+            keys = ZPL1_KEYS if self.legacy else ZPL3_HPL_KEYS
+            names = [ids[name].split('[')[0] for name in keys]
             rows = {row for name, row in self.values if name == names[0]}
             ordered = sorted(rows, key=lambda row: tuple(self.values[name, row] for name in names))
             positions = {old: new for new, old in enumerate(ordered)}
@@ -120,8 +124,8 @@ class HplSession(FakeSession):
             self.after_validation(self)
 
     def findById(self, path, required=True):
-        if path in {CUSTOMER_ID, REFERENCE_ID} or '/ctxtKOMG-MATNR[' in path:
-            raise AssertionError('HPL key combination must never use Customer, Reference or Material')
+        if (self.legacy and path in {CUSTOMER_ID, REFERENCE_ID}) or '/ctxtKOMG-MATNR[' in path:
+            raise AssertionError('This HPL key combination does not use this field')
         return super().findById(path, required)
 
 
@@ -141,13 +145,13 @@ class Zpl3Tests(unittest.TestCase):
         self.assertEqual((sheet['F3'].value, sheet['H3'].value, sheet['Q3'].value, sheet['X3'].value),
                          ('Prd.type', 'HPL plate', 'amount', 'valid to'))
         self.assertEqual(sheet.freeze_panes, 'F4')
-        self.assertIsNone(sheet['G1'].value)
+        self.assertEqual(sheet['G1'].value,'00301955')
         self.assertIn('คำแนะนำ', book.sheetnames)
         self.assertEqual(sheet['F3'].fill.fgColor.rgb, '00D9D9D9')
         self.assertEqual(sheet['Q3'].fill.fgColor.rgb, '00C6E0B4')
         book.close()
         item = self.read(path)[0]
-        self.assertEqual((item.row_number, item.customer, item.reference, item.hpl_plate), (4, '', '', '09'))
+        self.assertEqual((item.row_number, item.customer, item.reference, item.hpl_plate), (4, '00301955', '000REF', '09'))
         self.assertEqual((item.amount, item.currency, item.per, item.uom), ('585', 'THB', '1', 'PC'))
 
     def test_empty_template_has_no_input_rows(self):
@@ -168,7 +172,7 @@ class Zpl3Tests(unittest.TestCase):
                  ('J4', 0, 'greater than'), ('J4', -1, 'finite'), ('K4', 'NaN', 'finite'),
                  ('Q4', -1, 'finite'), ('Q4', 'Infinity', 'finite'), ('Q4', True, 'invalid'),
                  ('Q4', '#N/A', 'invalid'), ('W4', 'bad-date', 'date'), ('X4', '01.01.2026', 'after'),
-                 ('G4', 1, 'PF Grade'), ('P4', 'SPECIAL', 'Special'), ('R4', 'USD', 'THB'),
+                 ('G4', True, 'invalid'), ('P4', '#N/A', 'invalid'), ('R4', 'USD', 'THB'),
                  ('S4', 2, 'THB'), ('S4', 0, 'positive integer'), ('T4', 'KG', 'THB'), ('U4', 'A', 'Calculation Type')]
         for cell, value, message in cases:
             with self.subTest(cell=cell, value=value):
@@ -233,9 +237,9 @@ class Zpl3Tests(unittest.TestCase):
         with ZipFile(output) as archive:
             self.assertNotIn('xl/vbaProject.bin',archive.namelist())
 
-    def test_ignore_helpers_customer_reference_and_other_sheets(self):
+    def test_ignore_helpers_and_other_sheets(self):
         path = source(self.root)
-        edit(path, {'A3':'Prd.type', 'A4':'=1/0', 'G1':'=1/0', 'G2':'#N/A'})
+        edit(path, {'A3':'Prd.type', 'A4':'=1/0'})
         book = load_workbook(path)
         book.create_sheet('adjust MFB')['A1'] = '=1/0'
         book.active = book.sheetnames.index('adjust MFB')
@@ -273,7 +277,7 @@ class Zpl3Tests(unittest.TestCase):
             self.read(path)
         edit(path, {'W5':'01.01.2027', 'X5':'31.12.2027'})
         self.assertEqual(len(self.read(path)), 2)
-        for field, value in [('F5','HPL2'), ('H5','10'), ('I5','B'), ('J5',5), ('K5',9), ('L5','H003')]:
+        for field, value in [('F5','HPL2'), ('G5','1'), ('H5','10'), ('I5','B'), ('J5',5), ('K5',9), ('L5','H003'), ('P5','SP1')]:
             path = source(self.root, 2)
             edit(path, {'L5':'H002', field:value})
             self.assertEqual(len(self.read(path)), 2)
@@ -301,8 +305,8 @@ class Zpl3Tests(unittest.TestCase):
                          {item.hpl_color_group:item.amount for item in items})
         self.assertTrue(all(saved['ctxtRV13A-KRECH',i] == 'C' for i in range(60)))
 
-    def test_each_of_six_keys_and_dates_corruption_blocks_save(self):
-        names = [suffix.split('[')[0] for name,suffix in ZPL1_VALUE_IDS.items() if name in (*ZPL1_KEYS,'valid_from','valid_to')]
+    def test_each_hpl_key_and_dates_corruption_blocks_save(self):
+        names = [suffix.split('[')[0] for name,suffix in ZPL3_HPL_VALUE_IDS.items() if name in (*ZPL3_HPL_KEYS,'valid_from','valid_to')]
         items = self.read(source(self.root))
         for name in names:
             with self.subTest(name=name):
@@ -399,7 +403,7 @@ class Zpl3Tests(unittest.TestCase):
     def test_missing_or_ambiguous_key_combination_never_saves(self):
         items = self.read(source(self.root))
         for controls in ([Control('Wrong','GuiRadioButton')],
-                         [Control(ZPL1_KEY_COMBINATION,'GuiRadioButton'), Control(ZPL1_KEY_COMBINATION,'GuiRadioButton')]):
+                         [Control(ZPL3_HPL_KEY_COMBINATION,'GuiRadioButton'), Control(ZPL3_HPL_KEY_COMBINATION,'GuiRadioButton')]):
             sap = self.make_sap()
             sap.session.key_popup = Control(kind='GuiModalWindow',children=controls)
             with self.assertRaisesRegex(PricingRowError,'exactly one'):
@@ -413,7 +417,7 @@ class Zpl3Tests(unittest.TestCase):
                       ('customer','reference','material','amount','currency','per','uom','valid_from','valid_to')],
                       *[getattr(item,key) for key in ZPL1_KEYS]]
         self.assertEqual(item.fingerprint(),hashlib.sha256(json.dumps(old_values,ensure_ascii=False).encode()).hexdigest())
-        sap,_ = self.run_batch(items)
+        sap,_ = self.run_batch(items,self.make_sap(legacy=True))
         self.assertEqual(sap.session.fields[CONDITION_ID].Text,'ZPL1')
         self.assertEqual(sap.session.saves,1)
         self.assertFalse(any(name == 'ctxtRV13A-KRECH' for name,row in sap.session.saved_values))
@@ -447,7 +451,7 @@ class Zpl3Tests(unittest.TestCase):
                     rows[0].hpl_plate = '10'
                     self.assertTrue(rows[0].requires_review())
                 updates = [e for e in events if e['type'] == 'progress']
-                self.assertTrue(all('HPL / 09 / A / 4 / 8 /' in e['material'] for e in updates))
+                self.assertTrue(all('HPL / 0 / 09 / A / 4 / 8 /' in e['material'] for e in updates))
 
     def test_api_validate_enqueue_template_and_reject_bad_file(self):
         queue = TaskQueue(self.root/'api',execute=Mock())

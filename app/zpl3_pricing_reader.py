@@ -7,7 +7,7 @@ from openpyxl import load_workbook
 
 from app.info_record_reader import _identifier
 from app.pricing_reader import (
-    OUTPUT_HEADERS, PricingItem, ZPL3_FORMAT, ZPL3_MFB_FORMAT, MFB_KEYS, ZPL1_KEYS, _date, _ensure_xlsx,
+    OUTPUT_HEADERS, PricingItem, ZPL3_FORMAT, ZPL3_MFB_FORMAT, MFB_KEYS, ZPL3_HPL_KEYS, _date, _ensure_xlsx,
     _number, _sheet, _text,
 )
 
@@ -21,6 +21,7 @@ ZPL3_COLUMNS = {
 REQUIRED_HEADERS = ("Prd.type", "HPL plate", "thickness", "width", "length",
                     "color group", "amount", "valid from", "valid to")
 KEY_HEADERS = REQUIRED_HEADERS[:6]
+HPL_KEY_HEADERS = ("Prd.type", "HPL PF Grade", "HPL plate", "thickness", "width", "length", "color group", "special")
 MFB_COLUMNS = {name: column for name, column in ZPL3_COLUMNS.items() if name not in {"HPL PF Grade", "HPL plate"}}
 MFB_COLUMNS.update({"Prd.cat": 7, "emission": 8})
 MFB_KEY_HEADERS = ("Prd.type", "Prd.cat", "emission", "thickness", "width", "length", "color group", "special")
@@ -88,10 +89,10 @@ def load_zpl3(path: Path, limit: int | None = None, *, format_name=ZPL3_FORMAT) 
             compact = _compact_layout(source)
             input_columns = {name: columns[name] for name in input_columns if name in columns}
             required = (*MFB_KEY_HEADERS[:-1], "amount", "valid from", "valid to") if mfb else REQUIRED_HEADERS
-            key_fields = MFB_KEYS if mfb else ZPL1_KEYS
-            key_headers = MFB_KEY_HEADERS if mfb else KEY_HEADERS
+            key_fields = MFB_KEYS if mfb else ZPL3_HPL_KEYS
+            key_headers = MFB_KEY_HEADERS if mfb else HPL_KEY_HEADERS
             customer = reference = ""
-            if mfb:
+            if format_name in {ZPL3_FORMAT, ZPL3_MFB_FORMAT}:
                 first = 1 if compact else 6
                 raw_header = list(source.iter_rows(max_row=2, min_col=first, max_col=first+1))
                 saved_header = list(sheet.iter_rows(max_row=2, min_col=first, max_col=first+1))
@@ -99,7 +100,7 @@ def load_zpl3(path: Path, limit: int | None = None, *, format_name=ZPL3_FORMAT) 
                     cell = saved_header[index][1]
                     if (_text(raw_header[index][0].value).casefold() != label.casefold()
                             or cell.data_type == "e" or isinstance(cell.value, bool) or not _text(cell.value)):
-                        raise ValueError(f"ZPL3 adjust MFB requires {label} at {'B' if compact else 'G'}{index+1}; recalculate and Save or Paste Values")
+                        raise ValueError(f"ZPL3 {sheet.title} requires {label} at {'B' if compact else 'G'}{index+1}; recalculate and Save or Paste Values")
                 customer, reference = (_identifier(row[1]) for row in saved_header)
             maximum = max(columns.values())
             items, periods = [], {}
@@ -127,8 +128,6 @@ def load_zpl3(path: Path, limit: int | None = None, *, format_name=ZPL3_FORMAT) 
                         raise ValueError(f"Row {row_number}: invalid {name}; recalculate and Save in Excel, or Paste Values")
                     if name in required and not _text(cell.value):
                         raise ValueError(f"Row {row_number}: missing {name}")
-                if not mfb and (_identifier(cells["HPL PF Grade"]) not in {"", "0"} or _text(cells["special"].value)):
-                    raise ValueError(f"Row {row_number}: this HPL Key Combination does not include PF Grade or Special; use PF Grade 0/blank and leave Special blank")
                 # The supplied script uses THB, 1 PC; reject conflicting input.
                 currency = _identifier(cells["Currency"]).upper() or "THB"
                 uom = _identifier(cells["UoM"]).upper() or "PC"
@@ -137,6 +136,8 @@ def load_zpl3(path: Path, limit: int | None = None, *, format_name=ZPL3_FORMAT) 
                 if (currency, per, uom) != ("THB", "1", "PC") or calculation_type not in {"", "C"}:
                     raise ValueError(f"Row {row_number}: ZPL3 requires THB / 1 PC and Calculation Type C or blank")
                 codes = dict(zip(key_fields, (_identifier(cells[name]) for name in key_headers)))
+                if not mfb:
+                    codes["hpl_pf_grade"] = codes["hpl_pf_grade"] or "0"
                 for name, field in (("width", "width" if mfb else "hpl_width"), ("length", "length" if mfb else "hpl_length")):
                     codes[field] = _number(cells[name], name, row_number)
                     if Decimal(codes[field]) <= 0:
@@ -185,7 +186,7 @@ def freeze_zpl3_inputs(source: Path, sheet, format_name=ZPL3_FORMAT):
         columns = zpl3_columns(sheet, format_name)
         names = MFB_COLUMNS if format_name == ZPL3_MFB_FORMAT else ZPL3_COLUMNS
         input_columns = {name: columns[name] for name in names if name in columns}
-        if format_name == ZPL3_MFB_FORMAT:
+        if format_name in {ZPL3_FORMAT, ZPL3_MFB_FORMAT}:
             letter = "B" if _compact_layout(sheet) else "G"
             for coordinate in (f"{letter}1", f"{letter}2"):
                 if sheet[coordinate].data_type == "f" and cached[coordinate].value is not None and cached[coordinate].data_type != "e":

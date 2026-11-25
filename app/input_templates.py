@@ -194,16 +194,18 @@ TEMPLATES[ZPL3_MATERIAL_FORMAT] = InputTemplate(
 
 
 TEMPLATES[ZPL3_FORMAT] = InputTemplate(
-    "ZPL3 – HPL-Prd.Type / Plate / Thickness / Width(Ft) / Length(Ft) / ColorGrp",
+    "ZPL3 – HPL-Cust / Your Ref. / Prd.Type / Plate / Thick / W / L / ColGrp / SPC",
     "Template_ZPL3_HPL.xlsx",
-    "ชีต adjust HPL · ข้อมูลเริ่มคอลัมน์ A แถว 4 · ไม่ใช้ Customer/Ref · THB / 1 PC · กรอกครบแล้ว Save รวม",
+    "ชีต adjust HPL · Customer B1 / Ref B2 จำเป็น · ข้อมูลเริ่ม A4 · PF Grade ว่างใช้ 0 · Special เว้นว่างได้ · THB / 1 PC",
     {
         "Prd.type": TEMPLATES[ZPL1_FORMAT].columns["Product Type"],
+        "HPL PF Grade": Column("0", "รหัส HPL PF Grade; เว้นว่างใช้ 0", required=False),
         "HPL plate": Column("09", "รหัส HPL Plate สำหรับ SAP; เก็บเป็น Text เพื่อรักษาเลขศูนย์นำหน้า"),
         "thickness": TEMPLATES[ZPL1_FORMAT].columns["HPL Thickness"],
         "width": TEMPLATES[ZPL1_FORMAT].columns["HPL Width (Ft.)"],
         "length": TEMPLATES[ZPL1_FORMAT].columns["HPL Length (Ft.)"],
         "color group": TEMPLATES[ZPL1_FORMAT].columns["HPL Color Grp"],
+        "special": Column("", "รหัส Special ของแต่ละรายการ; เว้นว่างได้", required=False),
         "amount": Column(585, "ราคาตั้งแต่ 0 บาท ต่อ 1 PC", "number", purpose="update"),
         "Currency": Column("THB", "กรอก THB หรือเว้นว่างเพื่อใช้ THB", required=False, purpose="update"),
         "Per": Column(1, "กรอก 1 หรือเว้นว่างเพื่อใช้ 1", "number", False, "update"),
@@ -236,8 +238,8 @@ TEMPLATES[ZPDI_FORMAT] = InputTemplate(
 
 
 TEMPLATES[ZPDA_FORMAT] = InputTemplate(
-    "ZPDA – Customer / Agent / Material", "Template_ZPDA.xlsx",
-    "Customer ที่ B4 / Agent ที่ B5 จำเป็น · ข้อมูลเริ่มแถว 11 · Amount 5 = ส่วนลด 5% · SAP เติมเครื่องหมายลบให้",
+    "ZPDA – Customer / Material", "Template_ZPDA.xlsx",
+    "Customer ที่ B4 จำเป็น · ข้อมูลเริ่มแถว 11 · Amount 5 = ส่วนลด 5% · SAP เติมเครื่องหมายลบให้",
     {
         "Material": Column("P0AA00100912", "รหัส Material สำหรับ SAP; เก็บเป็น Text"),
         "Amount": Column(5, "ขนาดส่วนลดตั้งแต่ 0; 5 = 5% ไม่ต้องใส่เครื่องหมายลบหรือใช้รูปแบบเปอร์เซ็นต์ใน Excel", "number", purpose="update"),
@@ -422,15 +424,16 @@ def build_template(format_name: str) -> bytes:
             data.insert_rows(1, 2)
             data.title = PRICING_SHEETS[format_name]
             data.freeze_panes = "A4"
-            guide["B2"] = "ชีต adjust HPL: หัวคอลัมน์แถว 3 ข้อมูลเริ่ม A4 เรียงติดกัน; กรอกรหัส SAP โดยตรง ไม่ใช้ Customer/Ref"
+            guide["B2"] = "ชีต adjust HPL: Customer ที่ B1 / Ref ที่ B2 จำเป็น; หัวคอลัมน์แถว 3 ข้อมูลเริ่ม A4; PF Grade ว่างใช้ 0; Special เว้นว่างได้"
             guide["B5"] = "รับ .xlsx/.xlsm; ถ้าใช้สูตร ให้คำนวณใหม่และ Save ใน Excel ก่อนอัปโหลด; ระบบไม่รัน Macro"
-            if format_name == ZPL3_MFB_FORMAT:
+            if format_name in {ZPL3_FORMAT, ZPL3_MFB_FORMAT}:
                 data["A1"], data["A2"] = "Customer", "Ref"
                 for coordinate in ("A1", "A2", "B1", "B2"):
                     data[coordinate].font = Font(name="Calibri", size=11)
                     data[coordinate].number_format = "@"
                     data[coordinate].fill = PatternFill("solid", fgColor="D9D9D9" if coordinate.startswith("A") else "FFFFFF")
-                guide["B2"] = "ชีต adjust MFB: Customer ที่ B1 / Ref ที่ B2 จำเป็น; หัวคอลัมน์แถว 3 ข้อมูลเริ่ม A4 เรียงติดกัน"
+                if format_name == ZPL3_MFB_FORMAT:
+                    guide["B2"] = "ชีต adjust MFB: Customer ที่ B1 / Ref ที่ B2 จำเป็น; หัวคอลัมน์แถว 3 ข้อมูลเริ่ม A4 เรียงติดกัน"
                 guide.append(["Customer (B1)", "ค้นหา / ระบุรายการ", "จำเป็น", "301955", "รหัส Customer สำหรับทุกรายการ"])
                 guide.append(["Ref (B2)", "ค้นหา / ระบุรายการ", "จำเป็น", "RP20261001", "Your Reference สำหรับทุกรายการ; เก็บเป็น Text"])
                 for row in guide.iter_rows(min_row=guide.max_row-1, max_row=guide.max_row):
@@ -455,8 +458,8 @@ def build_template(format_name: str) -> bytes:
             if format_name == ZPDI_FORMAT:
                 guide["B2"] = "ชีต ZPDI: คง /nVK11 ที่ B2 และ ZPDI ที่ B3; หัวคอลัมน์แถว 10 ข้อมูลเริ่มแถว 11"
             if format_name == ZPDA_FORMAT:
-                guide["B2"] = "ชีต ZPDA: /nVK11 ที่ B2 และ ZPDA ที่ B3; Customer ที่ B4 / Agent ที่ B5 จำเป็น; หัวคอลัมน์แถว 10 ข้อมูลเริ่มแถว 11"
-                for row_number, label in ((4, "Customer No."), (5, "Agent")):
+                guide["B2"] = "ชีต ZPDA: /nVK11 ที่ B2 และ ZPDA ที่ B3; Customer ที่ B4 จำเป็น; หัวคอลัมน์แถว 10 ข้อมูลเริ่มแถว 11; ไม่ใช้ Agent"
+                for row_number, label in ((4, "Customer No."),):
                     data.cell(row_number, 1, label)
                     for column in (1, 2):
                         cell = data.cell(row_number, column)

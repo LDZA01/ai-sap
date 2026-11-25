@@ -7,14 +7,14 @@ from decimal import Decimal, InvalidOperation
 
 from app.pricing_reader import PricingItem, PRICING_FORMAT, ZPD6_FORMAT, ZPDA_FORMAT, ZPDI_FORMAT, ZPDI_KEYS, ZPL1_MFB_FORMAT, ZPL3_FORMAT, ZPL3_MFB_FORMAT, MFB_KEYS, COMPOSITE_FORMATS, HPL_FORMATS, ZPL1_KEYS, PRICING_FORMATS
 from app.sap_gui import SapGuiClient, SapMessage
-from app.pricing_reader import ZPL3_MATERIAL_FORMAT
+from app.pricing_reader import ZPL3_MATERIAL_FORMAT, ZPL3_HPL_KEYS
 
 TABLE_ID = "wnd[0]/usr/tblSAPMV13ATCTRL_FAST_ENTRY"
 CONDITION_ID = "wnd[0]/usr/ctxtRV13A-KSCHL"
 CUSTOMER_ID = "wnd[0]/usr/ctxtKOMG-KUNNR"
 REFERENCE_ID = "wnd[0]/usr/txtKOMG-IHREZ_E"
 AGENT_ID = "wnd[0]/usr/ctxtKOMG-ZZAGENT"
-ZPDA_KEY_COMBINATION = "Customer/Agent/Material"
+ZPDA_KEY_COMBINATION = "Customer/Material"
 DELETE_ROW_ID = "wnd[0]/usr/btnFCODE_ENTF"
 KEY_COMBINATION = "Customer/Your Reference/Material"
 OVERLAP_DIALOG_TITLE = "Errors as a Result of Overlapping Validity Periods"
@@ -68,6 +68,18 @@ MFB_VALUE_IDS = {
     "calculation_type": "ctxtRV13A-KRECH[15,{row}]",
     "valid_from": "ctxtRV13A-DATAB[17,{row}]",
     "valid_to": "ctxtRV13A-DATBI[18,{row}]",
+}
+ZPL3_HPL_KEY_COMBINATION = "HPL-Cust/Your Ref./Prd.Type/Plate/Thick/W/L/ColGrp/SPC"
+ZPL3_HPL_VALUE_IDS = {
+    "product_type": "ctxtKOMG-ZZPRODTYPE[0,{row}]",
+    "hpl_pf_grade": "ctxtKOMG-ZZHPL_PF_GRADE[1,{row}]",
+    "hpl_plate": "ctxtKOMG-ZZHPLPLATE[2,{row}]",
+    "hpl_thickness": "ctxtKOMG-ZZHPLTHICK[3,{row}]",
+    "hpl_width": "ctxtKOMG-ZZHPLWIDTHF[4,{row}]",
+    "hpl_length": "ctxtKOMG-ZZHPLLENGTHF[5,{row}]",
+    "hpl_color_group": "ctxtKOMG-ZZHPLCOLORGRP[6,{row}]",
+    **{name: MFB_VALUE_IDS[name] for name in (
+        "special", "amount", "currency", "per", "uom", "calculation_type", "valid_from", "valid_to")},
 }
 ZPL1_MFB_KEY_COMBINATION = "Prd.Type/Prd.Cat/Emission/Thickness/W.(FT)/L.(FT)/Col.Grp"
 ZPL1_MFB_VALUE_IDS = {
@@ -131,9 +143,11 @@ class Vk11PricingRunner:
             self.identity = "product_type"
             self.value_ids = ZPL1_VALUE_IDS
             self.key_combination = ZPL1_KEY_COMBINATION
-        if format_name == ZPL3_FORMAT:
-            self.value_ids = {**ZPL1_VALUE_IDS, "calculation_type": "ctxtRV13A-KRECH[13,{row}]"}
         self.key_fields = ZPL1_KEYS if format_name in HPL_FORMATS else (self.identity,)
+        if format_name == ZPL3_FORMAT:
+            self.value_ids = ZPL3_HPL_VALUE_IDS
+            self.key_fields = ZPL3_HPL_KEYS
+            self.key_combination = ZPL3_HPL_KEY_COMBINATION
         if format_name == ZPL3_MFB_FORMAT:
             self.condition_type = "ZPL3"
             self.identity = "product_type"
@@ -153,12 +167,10 @@ class Vk11PricingRunner:
             self.key_combination = ZPDI_KEY_COMBINATION
 
     def _headers(self, item):
-        if self.format_name in HPL_FORMATS or self.format_name in {ZPL1_MFB_FORMAT, ZPDI_FORMAT, ZPL3_MATERIAL_FORMAT}:
+        if (self.format_name in HPL_FORMATS and self.format_name != ZPL3_FORMAT) or self.format_name in {ZPL1_MFB_FORMAT, ZPDI_FORMAT, ZPL3_MATERIAL_FORMAT}:
             return []
         fields = [(CUSTOMER_ID, item.customer)]
-        if self.format_name == ZPDA_FORMAT:
-            fields.append((AGENT_ID, item.agent))
-        if self.format_name in {PRICING_FORMAT, ZPL3_MFB_FORMAT}:
+        if self.format_name in {PRICING_FORMAT, ZPL3_MFB_FORMAT, ZPL3_FORMAT}:
             fields.append((REFERENCE_ID, item.reference))
         return fields
 
