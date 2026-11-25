@@ -171,7 +171,10 @@ class MiroQueueTests(unittest.TestCase):
         rows = parse_workbook(BytesIO(payload), include_existing_status=True)
         self.assertEqual([row['Processing Status'] for row in rows], ['SKIPPED', 'Pass', 'Pass', None, None])
         self.assertEqual(rows[1]['Document Number'], '5100000002')
-        self.assertEqual(notification['attachments'][0]['content']['actions'][0]['url'], PRD_ORIGIN + card['result_url'])
+        report = notification['attachments'][0]['content']
+        self.assertEqual(report['actions'][0]['url'], PRD_ORIGIN + card['result_url'])
+        self.assertEqual(report['body'][-1]['text'], report['actions'][0]['url'])
+        self.assertTrue(report['body'][-1]['wrap'])
         self.assertEqual(self.queue.store.miro_post_attempt(('PRD', '240', '3030', 'INVOICE-2')), ('5100000002', '2026'))
 
     def test_scheduled_skip_report_reaches_teams_when_sap_closure_is_unverified(self):
