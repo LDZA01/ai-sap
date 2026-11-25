@@ -21,10 +21,11 @@ from app.models import SapConfig
 from app.task_queue import TaskQueue
 from app.task_store import TaskStore
 from app.miro.flow import DevMiroOutcome
+from app.miro.job import prepare_miro_intent
 from app.miro.posting import MiroPostUnconfirmed
 from app.miro.profiles import read_password, save_password
 from app.miro.schedule import BANGKOK, dispatch_due_schedules
-from app.miro.workbook import HEADERS, parse_workbook
+from app.miro.workbook import HEADERS, LiveMiroBlocked, parse_workbook
 from test_task_queue import asgi_request, fake_result, make_task, wait_for, workbook_bytes
 
 
@@ -172,6 +173,34 @@ class MiroQueueTests(unittest.TestCase):
         self.assertEqual(rows[1]['Document Number'], '5100000002')
         self.assertEqual(notification['attachments'][0]['content']['actions'][0]['url'], PRD_ORIGIN + card['result_url'])
         self.assertEqual(self.queue.store.miro_post_attempt(('PRD', '240', '3030', 'INVOICE-2')), ('5100000002', '2026'))
+
+    def test_scheduled_skip_report_reaches_teams_when_sap_closure_is_unverified(self):
+        status, payload = self.request('PUT', '/api/miro/config', {
+            'source_folder': str(self.source), 'destination_folder': str(self.destination),
+            'webhook_url': 'https://example.api.powerplatform.com/workflow?sig=test-only',
+        })
+        self.assertEqual(status, 200, payload)
+        options = {'profile_id': self.profile['id'], 'mode': 'miro_post', 'row_limit': 3}
+        intent, total = prepare_miro_intent(self.queue.store, options, ORIGIN)
+        intent['schedule_name'] = 'Intercomp Daily'
+        task = self.queue.enqueue_miro(uuid4().hex, uuid4().hex, intent, total)
+        connect, credentials, enter, post, home = self.fixtures()
+        with connect as sap, credentials, enter as entry, post as sap_post, home, \
+                patch('app.miro.delivery.build_opener', return_value=MagicMock()) as http:
+            sap.return_value.close_opened_session.return_value = False
+            entry.side_effect = LiveMiroBlocked('SAP_COMPANY_CODE_DIALOG_MISMATCH')
+            http.return_value.open.return_value.__enter__.return_value.status = 202
+            self.queue.pause(False)
+            wait_for(lambda: self.queue.store.miro_job(task['id'])['delivery_status'] == 'sent', 15)
+            sap_post.assert_not_called()
+            notification = json.loads(http.return_value.open.call_args.args[0].data)
+
+        report = notification['attachments'][0]['content']
+        self.assertEqual(report['body'][1]['text'], 'Pass 0 | Error 0 | Skip 3')
+        task = json.loads(self.request('GET', f"/api/tasks/{task['id']}")[1])
+        self.assertEqual((task['state'], task['skipped']), ('completed', 3))
+        self.assertEqual(report['actions'][0]['url'], ORIGIN + task['result_url'])
+        self.assertEqual(self.workbook.read_bytes(), self.original)
 
     def test_simulate_and_unconfirmed_posts_retain_source(self):
         for mode in ('miro_simulate', 'miro_post'):

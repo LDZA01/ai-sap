@@ -143,7 +143,9 @@ def run_miro_job(store, task, directory, stop, progress):
         message = 'เก็บไฟล์ต้นทางไว้ เพราะยังยืนยันผลของรอบนี้ไม่ครบ'
     if not message and not closed:
         message = 'ยังยืนยันการปิด SAP ของรอบนี้ไม่ได้'
+    scheduled_report_ready = bool(intent.get('schedule_name')) and success + skipped == len(invoices)
     return MiroResult(published, log, success, 0, skipped, False, stopped=stopped or stop.is_set(),
                       halted=halted, halt_reason=message if halted else '', message=message,
-                      digest=sha256(result).hexdigest(), notify=closed and not stopped and not halted,
+                      digest=sha256(result).hexdigest(),
+                      notify=(closed or scheduled_report_ready) and not stopped and not halted,
                       remove_source=remove_source)
