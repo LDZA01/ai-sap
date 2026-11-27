@@ -135,7 +135,8 @@ def register_pploadingdate_routes(application, queue, public_task):
         try:
             value = await request.json()
             settings = validate_settings(value)
-            await asyncio.to_thread(_usable_sap_profile, queue.store, settings["sap_profile_id"])
+            if settings["sap_profile_id"]:
+                await asyncio.to_thread(_usable_sap_profile, queue.store, settings["sap_profile_id"])
             webhook = value.get("webhook_url", "")
             clear_webhook = value.get("clear_webhook", False)
             if not isinstance(webhook, str) or type(clear_webhook) is not bool or (clear_webhook and webhook.strip()):
@@ -212,7 +213,7 @@ def register_pploadingdate_routes(application, queue, public_task):
             current = validate_settings(current)
             if not current["webapp_username"] or not has_password(current["webapp_username"]):
                 raise ValueError("บันทึก Webapp Username และรหัสผ่านใน PPLoadingDate Config ก่อนเปิด Job")
-            profile = await asyncio.to_thread(_usable_sap_profile, queue.store, current["sap_profile_id"])
+            profile = await asyncio.to_thread(_usable_sap_profile, queue.store, value.get("profile_id"))
             settings, enabled = schedule_settings(value, profile, result_origin(request))
             await asyncio.to_thread(queue.store.save_pploadingdate_schedule,
                                     schedule_id, settings, enabled, datetime.now(BANGKOK).timestamp())

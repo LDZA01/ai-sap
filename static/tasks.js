@@ -1017,6 +1017,7 @@
     const pploadingdateJobConfig = document.getElementById('pploadingdate-job-config');
     const pploadingdateJobTable = document.getElementById('pploadingdate-job-table');
     const pploadingdateDisableJob = document.getElementById('pploadingdate-disable-job');
+    const pploadingdateJobProfile = pploadingdateJobForm.elements.profile_id;
     let pploadingdateJobs = [];
     let savingPploadingdateJob = false;
 
@@ -1031,7 +1032,8 @@
       const configReady = Boolean(pploadingdateConfig?.has_password && selectedSapProfile?.ready
         && pploadingdateConfig.sap_profile_id === sapProfileSelect.value);
       pploadingdateForm.setAttribute('aria-busy', String(savingConfig));
-      pploadingdateForm.querySelector('button[type="submit"]').disabled = savingConfig || !selectedSapProfile?.ready;
+      pploadingdateForm.querySelector('button[type="submit"]').disabled = savingConfig
+        || Boolean(sapProfileSelect.value && !selectedSapProfile?.ready);
       refreshFilesButton.disabled = loadingFiles || submittingFiles;
       enqueueFilesButton.disabled = (loadingFiles || submittingFiles || !pploadingdateFiles.length
         || !configReady);
@@ -1039,17 +1041,17 @@
     }
 
     function updatePploadingdateJobConfig() {
-      const profile = pploadingdateConfig?.sap_profiles?.find(item => item.id === pploadingdateConfig.sap_profile_id);
       if (!pploadingdateConfig) {
         pploadingdateJobConfig.textContent = 'บันทึก PPLoadingDate Config ก่อนเปิด Job';
         return;
       }
-      pploadingdateJobConfig.textContent = `Source: ${pploadingdateConfig.source_folder} · SAP Profile: ${profile?.display_name || 'ไม่พบ Profile'} · Webapp ${pploadingdateConfig.has_password ? 'พร้อม' : 'ยังไม่ได้บันทึกรหัสผ่าน'}`;
+      pploadingdateJobConfig.textContent = `Source: ${pploadingdateConfig.source_folder} · SAP Profile ของ Job เลือกแยกได้ · Webapp ${pploadingdateConfig.has_password ? 'พร้อม' : 'ยังไม่ได้บันทึกรหัสผ่าน'}`;
     }
 
     function loadPploadingdateJob() {
       const saved = pploadingdateJobs.find(item => item.id === pploadingdateJobForm.elements.id.value);
       pploadingdateJobForm.elements.name.value = saved?.name || '';
+      pploadingdateJobProfile.value = saved?.profile_id || pploadingdateConfig?.sap_profile_id || '';
       pploadingdateJobForm.elements.time.value = saved?.time || '';
       pploadingdateJobForm.elements.enabled.checked = Boolean(saved?.enabled);
       const days = new Set(saved?.days || [0, 1, 2, 3, 4]);
@@ -1094,7 +1096,7 @@
         const last = [job.last_slot ? jobDate.format(job.last_slot * 1000) : '',
           job.last_task_seq ? 'Task #' + job.last_task_seq : '', job.last_detail].filter(Boolean).join(' · ');
         addCell(job.name, `${job.days.map(day => weekdays[day]).join(' ')} · ${job.time} น.`);
-        addCell(job.profile_name || 'ไม่พบ Profile', 'ใช้ PPLoadingDate Config');
+        addCell(job.profile_name || 'ไม่พบ Profile', 'Profile ของ Job');
         addCell(job.next_at ? `${jobDate.format(job.next_at * 1000)} น.` : 'ปิดใช้งาน');
         addCell(lastStatus || 'ยังไม่มีผล', last);
         const edit = document.createElement('button');
@@ -1175,6 +1177,18 @@
         sapProfileSelect.append(option);
       }
       sapProfileSelect.value = selectedProfile || '';
+      const savedJobProfile = pploadingdateJobs.find(job => job.id === pploadingdateJobForm.elements.id.value)?.profile_id;
+      refreshPploadingdateJobProfiles(profiles, pploadingdateJobProfile.value || savedJobProfile || pploadingdateConfig?.sap_profile_id || '');
+    }
+
+    function refreshPploadingdateJobProfiles(profiles, selectedProfile = pploadingdateJobProfile.value) {
+      pploadingdateJobProfile.replaceChildren(new Option('เลือก SAP Profile', ''));
+      for (const profile of profiles || []) {
+        const option = new Option(`${profile.display_name} · ${profile.environment}/${profile.client}${profile.ready ? '' : ' · ตั้งค่าใน SAP Config ก่อน'}`, profile.id);
+        option.disabled = !profile.ready;
+        pploadingdateJobProfile.add(option);
+      }
+      pploadingdateJobProfile.value = selectedProfile || '';
     }
 
     async function loadPploadingdateConfig() {
@@ -1260,9 +1274,11 @@
         webhookField.value = '';
         webhookField.placeholder = saved.teams_configured ? 'บันทึกแล้ว · เว้นว่างเพื่อใช้ค่าเดิม' : 'วาง Webhook จาก Teams Workflows';
         pploadingdateForm.elements.namedItem('clear_webhook').checked = false;
-        const configMessage = saved.has_password
-          ? 'บันทึก Config แล้ว · SAP Profile พร้อมทำ CO02, ZPPPN002 และ Save SAP'
-          : 'บันทึก Config แล้ว กรุณาบันทึกรหัสผ่าน Webapp ก่อนเพิ่มงาน';
+        const configMessage = !saved.has_password
+          ? 'บันทึก Config แล้ว กรุณาบันทึกรหัสผ่าน Webapp ก่อนเพิ่มงาน'
+          : saved.sap_profile_id
+            ? 'บันทึก Config แล้ว · SAP Profile พร้อมทำ CO02, ZPPPN002 และ Save SAP'
+            : 'บันทึก Config แล้ว · เลือก SAP Profile ใน Job หรือใน Config ก่อนเพิ่มงานด้วยตนเอง';
         setPploadingdateNotice(configNotice, configMessage + (saved.teams_configured
           ? ' · Teams Webhook พร้อมใช้งาน' : ' · ยังไม่ได้ตั้งค่า Teams Webhook'));
       } catch (error) {

@@ -86,9 +86,10 @@ def dispatch_due_schedules(store, queue, notify, stop, *, now=None):
             if settings is None:
                 raise ValueError("ยังไม่ได้บันทึก PPLoadingDate Config")
             settings = validate_settings(settings)
-            profile = _usable_sap_profile(store, settings["sap_profile_id"])
+            profile = _usable_sap_profile(store, job.get("profile_id"))
             if profile_target(profile) != job["profile_target"]:
-                raise ValueError("SAP Profile เปลี่ยน · ตรวจ Config และบันทึก PPLoadingDate Job อีกครั้ง")
+                raise ValueError("SAP Profile เปลี่ยน · บันทึก PPLoadingDate Job อีกครั้ง")
+            settings["sap_profile_id"] = job["profile_id"]
             result = enqueue_source_files(queue, settings, job["web_origin"])
             task_id = result["task_ids"][0] if result["task_ids"] else None
             new_count = len(result["tasks"])

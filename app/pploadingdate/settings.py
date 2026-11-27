@@ -52,8 +52,6 @@ def validate_settings(value):
     if not isinstance(sap_profile_id, str) or len(sap_profile_id) > 64:
         raise ValueError("SAP Profile ไม่ถูกต้อง")
     sap_profile_id = sap_profile_id.strip()
-    if not sap_profile_id:
-        raise ValueError("เลือก SAP Profile จาก MIRO Config ก่อนบันทึก")
     return {
         "source_folder": source_folder,
         "success_folder": success_folder,
