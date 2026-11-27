@@ -1096,7 +1096,7 @@
         const last = [job.last_slot ? jobDate.format(job.last_slot * 1000) : '',
           job.last_task_seq ? 'Task #' + job.last_task_seq : '', job.last_detail].filter(Boolean).join(' · ');
         addCell(job.name, `${job.days.map(day => weekdays[day]).join(' ')} · ${job.time} น.`);
-        addCell(job.profile_name || 'ไม่พบ Profile', 'Profile ของ Job');
+        addCell(job.profile_name || 'ไม่พบ Profile');
         addCell(job.next_at ? `${jobDate.format(job.next_at * 1000)} น.` : 'ปิดใช้งาน');
         addCell(lastStatus || 'ยังไม่มีผล', last);
         const edit = document.createElement('button');
