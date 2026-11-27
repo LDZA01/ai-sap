@@ -9,6 +9,7 @@ from hashlib import sha256
 from hmac import compare_digest
 from pathlib import Path
 from typing import Literal
+from urllib.parse import quote
 from uuid import uuid4
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
@@ -27,7 +28,9 @@ from app.input_templates import TEMPLATES, build_logon_template, build_template,
 from app.min_max_stock_reader import MIN_MAX_STOCK_FORMAT, load_min_max_stock
 from app.miro.delivery import result_url as miro_result_url
 from app.miro.web import register_miro_routes, require_miro_origin
+from app.pploadingdate.web import register_pploadingdate_routes
 from app.pricing_reader import PRICING_FORMAT, PRICING_FORMATS, load_pricing
+from app.sap_profiles import register_sap_profile_routes
 from app.task_queue import TaskQueue
 from app.task_store import DETAIL_PAGE_SIZE
 
@@ -91,6 +94,13 @@ def _public_task(task, store=None):
         data['teams_status'] = job['delivery_status']
         data['teams_detail'] = job['delivery_detail']
         data['schedule_name'] = job['intent'].get('schedule_name')
+    if task['kind'] == 'pploadingdate' and store is not None and (job := store.pploadingdate_job(task['id'])):
+        if job['result_sha256'] and job['share_key'] and data['result_url']:
+            data['result_url'] = miro_result_url(task['id'], job['share_key'])
+        data['teams_status'] = job['delivery_status']
+        data['teams_detail'] = job['delivery_detail']
+        settings = store.pploadingdate_settings() or {}
+        data['teams_configured'] = bool(settings.get('protected_webhook'))
     return data
 
 
@@ -114,6 +124,8 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
         for name in ("style.css", "tasks.js")
     }
     register_miro_routes(application, service, _public_task)
+    register_sap_profile_routes(application, service.store)
+    register_pploadingdate_routes(application, service, _public_task)
 
     @application.get("/", response_class=HTMLResponse)
     async def index(request: Request):
@@ -239,7 +251,7 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
             raise HTTPException(422, str(exc)) from exc
 
     @application.get("/api/tasks")
-    async def tasks(kind: Literal["mm02", "bom", "pricing", "miro"] = "mm02", before: int | None = None,
+    async def tasks(kind: Literal["mm02", "bom", "pricing", "miro", "pploadingdate"] = "mm02", before: int | None = None,
                     limit: int = Query(20, ge=1, le=100)):
         snapshot = await asyncio.to_thread(service.store.snapshot, kind, before, limit)
         snapshot["tasks"] = [_public_task(task, service.store) for task in snapshot["tasks"]]
@@ -282,7 +294,7 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
 
     @application.post("/api/tasks/{task_id}/stop")
     async def stop(task_id: str, request: Request):
-        if require_task(task_id)['kind'] == 'miro':
+        if require_task(task_id)['kind'] in {'miro', 'pploadingdate'}:
             require_miro_origin(request)
         return {"task": _public_task(await asyncio.to_thread(service.stop, task_id), service.store)}
 
@@ -292,7 +304,7 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
 
     @application.delete("/api/tasks/{task_id}")
     async def delete(task_id: str, request: Request):
-        if require_task(task_id)['kind'] == 'miro':
+        if require_task(task_id)['kind'] in {'miro', 'pploadingdate'}:
             require_miro_origin(request)
         try:
             await asyncio.to_thread(service.delete, task_id)
@@ -334,6 +346,18 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
                 return Response(content, media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                                 headers={'Content-Disposition': 'attachment; filename="STOInvoice.xlsx"',
                                          'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'})
+        if task['kind'] == 'pploadingdate' and artifact == 'result' and key is not None:
+            job = service.store.pploadingdate_job(task_id)
+            if not (job and job['result_sha256'] and job['share_key'] and key.isascii()
+                    and compare_digest(job['share_key'], key)):
+                raise HTTPException(403, 'ลิงก์ดาวน์โหลด PP Loading Date ไม่ถูกต้อง')
+            content = await asyncio.to_thread(path.read_bytes)
+            if sha256(content).hexdigest() != job['result_sha256']:
+                raise HTTPException(409, 'ไฟล์ผล PP Loading Date เปลี่ยนหลังจากบันทึกงาน')
+            filename = f"{Path(task['filename']).stem[:120]}_result.xlsx"
+            return Response(content, media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                            headers={'Content-Disposition': f"attachment; filename*=UTF-8''{quote(filename, safe='')}",
+                                     'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'})
         filename = f"{Path(task['filename']).stem[:120]}_{task_id[:8]}_result.xlsx" if artifact == "result" else f"task_{task_id[:8]}.log"
         return FileResponse(path, filename=filename)
 

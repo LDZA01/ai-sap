@@ -39,6 +39,11 @@ def initialize_miro(connection):
             last_slot REAL, last_status TEXT, last_detail TEXT, last_task_id TEXT
         );
     ''')
+    profile_columns = {row[1] for row in connection.execute("PRAGMA table_info(miro_profiles)")}
+    if "created_at" not in profile_columns:
+        connection.execute("ALTER TABLE miro_profiles ADD COLUMN created_at REAL")
+    if "updated_at" not in profile_columns:
+        connection.execute("ALTER TABLE miro_profiles ADD COLUMN updated_at REAL")
 
 
 class MiroStore:
@@ -66,6 +71,12 @@ class MiroStore:
     def _miro_profile(row):
         return {**json.loads(row['metadata']), 'id': row['id'], 'revision': row['revision']} if row else None
 
+    @staticmethod
+    def _sap_profile(row):
+        profile = MiroStore._miro_profile(row)
+        return ({**profile, 'created_at': row['created_at'], 'updated_at': row['updated_at']}
+                if profile else None)
+
     def miro_profiles(self):
         with self.connection() as db:
             return [self._miro_profile(row) for row in db.execute('SELECT * FROM miro_profiles ORDER BY rowid')]
@@ -74,10 +85,22 @@ class MiroStore:
         with self.connection() as db:
             return self._miro_profile(db.execute('SELECT * FROM miro_profiles WHERE id=?', (profile_id,)).fetchone())
 
-    def save_miro_profile(self, profile_id, metadata):
+    def sap_profiles(self):
         with self.connection() as db:
-            db.execute('''INSERT INTO miro_profiles VALUES(?,1,?) ON CONFLICT(id) DO UPDATE SET
-                revision=miro_profiles.revision+1, metadata=excluded.metadata''', (profile_id, json.dumps(metadata)))
+            return [self._sap_profile(row) for row in db.execute('SELECT * FROM miro_profiles ORDER BY rowid')]
+
+    def sap_profile(self, profile_id):
+        with self.connection() as db:
+            return self._sap_profile(db.execute('SELECT * FROM miro_profiles WHERE id=?', (profile_id,)).fetchone())
+
+    def save_miro_profile(self, profile_id, metadata):
+        now = time.time()
+        with self.connection() as db:
+            db.execute('''INSERT INTO miro_profiles
+                (id,revision,metadata,created_at,updated_at) VALUES(?,1,?,?,?)
+                ON CONFLICT(id) DO UPDATE SET revision=miro_profiles.revision+1,
+                metadata=excluded.metadata,updated_at=excluded.updated_at''',
+                (profile_id, json.dumps(metadata), now, now))
         return self.miro_profile(profile_id)
 
     def create_miro_task(self, task_id, request_key, intent, total):

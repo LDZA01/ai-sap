@@ -3,4 +3,5 @@ uvicorn[standard]==0.35.0
 python-multipart==0.0.20
 jinja2==3.1.6
 openpyxl==3.1.5
-pywin32==306; platform_system == "Windows"
+pywin32>=307; platform_system == "Windows"
+selenium==4.54.0

@@ -4,8 +4,10 @@ import sqlite3
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from uuid import uuid4
 
 from app.miro.store import MiroStore, initialize_miro
+from app.pploadingdate.store import PPLoadingDateStore, initialize_pploadingdate
 
 
 ACTIVE_STATES = ("queued", "running", "stopping")
@@ -13,7 +15,7 @@ TERMINAL_STATES = ("completed", "stopped", "cancelled", "failed", "interrupted")
 DETAIL_PAGE_SIZE = 200
 
 
-class TaskStore(MiroStore):
+class TaskStore(MiroStore, PPLoadingDateStore):
     """Durable task metadata and all row outcomes, without workbook or log copies."""
 
     def __init__(self, path: Path):
@@ -43,7 +45,7 @@ class TaskStore(MiroStore):
                 CREATE TABLE IF NOT EXISTS tasks (
                     seq INTEGER PRIMARY KEY,
                     id TEXT NOT NULL UNIQUE,
-                    kind TEXT NOT NULL CHECK(kind IN ('mm02','bom','pricing','miro')),
+                    kind TEXT NOT NULL CHECK(kind IN ('mm02','bom','pricing','miro','pploadingdate')),
                     format_name TEXT NOT NULL,
                     filename TEXT NOT NULL,
                     row_limit INTEGER,
@@ -90,14 +92,20 @@ class TaskStore(MiroStore):
             connection.commit()
             self._migrate_pricing_kind(connection)
             self._migrate_miro_kind(connection)
+            self._migrate_pploadingdate_kind(connection)
             initialize_miro(connection)
-            connection.execute("PRAGMA user_version=5")
+            initialize_pploadingdate(connection)
+            connection.execute("PRAGMA user_version=7")
 
     def _migrate_pricing_kind(self, connection):
         self._extend_task_kind(connection, 'pricing', "'mm02','bom'", "'mm02','bom','pricing'")
 
     def _migrate_miro_kind(self, connection):
         self._extend_task_kind(connection, 'miro', "'mm02','bom','pricing'", "'mm02','bom','pricing','miro'")
+
+    def _migrate_pploadingdate_kind(self, connection):
+        self._extend_task_kind(connection, 'pploadingdate', "'mm02','bom','pricing','miro'",
+                               "'mm02','bom','pricing','miro','pploadingdate'")
 
     def _extend_task_kind(self, connection, kind, old_kinds, new_kinds):
         """Rebuild only the CHECK constraint, preserving IDs and child row history."""
@@ -168,6 +176,68 @@ class TaskStore(MiroStore):
             )
         return self.get(task_id)
 
+    def pploadingdate_settings(self):
+        with self.connection() as connection:
+            row = connection.execute("SELECT * FROM pploadingdate_settings WHERE id=1").fetchone()
+            return dict(row) if row else None
+
+    def save_pploadingdate_settings(self, settings, *, webhook=None, clear_webhook=False):
+        with self.connection() as connection:
+            connection.execute('''INSERT INTO pploadingdate_settings
+                (id,source_folder,success_folder,webapp_url,webapp_username,sap_profile_id,protected_webhook,updated_at)
+                VALUES(1,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+                source_folder=excluded.source_folder,success_folder=excluded.success_folder,
+                webapp_url=excluded.webapp_url,webapp_username=excluded.webapp_username,
+                sap_profile_id=excluded.sap_profile_id,
+                protected_webhook=CASE WHEN ? THEN NULL
+                    ELSE COALESCE(excluded.protected_webhook,pploadingdate_settings.protected_webhook) END,
+                updated_at=excluded.updated_at''',
+                (settings["source_folder"], settings["success_folder"], settings["webapp_url"],
+                 settings["webapp_username"], settings["sap_profile_id"], webhook, time.time(), clear_webhook))
+        return self.pploadingdate_settings()
+
+    def create_pploadingdate_task(self, task_id, source, settings):
+        with self.connection() as connection:
+            existing = connection.execute('''SELECT t.* FROM tasks t
+                JOIN pploadingdate_jobs j ON j.task_id=t.id
+                WHERE j.source_path=? AND j.source_sha256=?''',
+                (source["path"], source["sha256"])).fetchone()
+            if existing is not None:
+                return dict(existing), False
+            connection.execute('''INSERT INTO tasks
+                (id,kind,format_name,filename,row_limit,total,created_at)
+                VALUES(?,'pploadingdate','pploadingdate',?,NULL,1,?)''',
+                (task_id, source["filename"], time.time()))
+            connection.execute('''INSERT INTO pploadingdate_jobs
+                (task_id,source_path,source_folder,success_folder,source_size,source_mtime_ns,source_sha256,
+                 webapp_url,webapp_username,sap_profile_id,sap_profile_revision,share_key,result_web_origin,created_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                (task_id, source["path"], settings["source_folder"], settings["success_folder"],
+                 source["size"], source["mtime_ns"], source["sha256"],
+                 settings["webapp_url"], settings["webapp_username"], settings["sap_profile_id"],
+                 settings["sap_profile_revision"], uuid4().hex, settings["result_web_origin"], time.time()))
+            task = connection.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+            return dict(task), True
+
+    def pploadingdate_job(self, task_id):
+        with self.connection() as connection:
+            row = connection.execute("SELECT * FROM pploadingdate_jobs WHERE task_id=?", (task_id,)).fetchone()
+            return dict(row) if row else None
+
+    def pploadingdate_results_without_delivery(self):
+        with self.connection() as connection:
+            rows = connection.execute('''SELECT j.task_id,t.filename,t.output_name FROM pploadingdate_jobs j
+                JOIN tasks t ON t.id=j.task_id
+                WHERE t.state='completed' AND t.output_name IS NOT NULL AND j.result_sha256 IS NULL''').fetchall()
+            return [dict(row) for row in rows]
+
+    def prepare_pploadingdate_result_delivery(self, task_id, digest, origin, share_key):
+        with self.connection() as connection:
+            return bool(connection.execute('''UPDATE pploadingdate_jobs SET result_sha256=?,result_web_origin=?,
+                share_key=?,delivery_status='ready',delivery_detail=NULL
+                WHERE task_id=? AND result_sha256 IS NULL AND delivery_status IS NULL''',
+                (digest, origin, share_key, task_id)).rowcount)
+
     def get(self, task_id):
         with self.connection() as connection:
             row = connection.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
@@ -211,7 +281,8 @@ class TaskStore(MiroStore):
                      str(data.get("info_record", ""))[:256]),
                 )
 
-    def finish(self, task_id, state, message, output_name=None, log_name=None, result=None, *, miro_delivery=None):
+    def finish(self, task_id, state, message, output_name=None, log_name=None, result=None, *,
+               miro_delivery=None, pploadingdate_delivery=None):
         with self.connection() as connection:
             connection.execute(
                 "UPDATE tasks SET state=?,finished_at=?,message=?,output_name=?,log_name=? WHERE id=?",
@@ -228,6 +299,12 @@ class TaskStore(MiroStore):
                 connection.execute('''UPDATE miro_jobs SET result_sha256=?,delivery_status=CASE WHEN ?
                     AND EXISTS(SELECT 1 FROM miro_settings WHERE protected_webhook IS NOT NULL)
                     THEN 'pending' ELSE 'ready' END WHERE task_id=?''', (digest, send_now, task_id))
+            if pploadingdate_delivery is not None and output_name:
+                digest, send_now = pploadingdate_delivery
+                connection.execute('''UPDATE pploadingdate_jobs SET result_sha256=?,delivery_status=CASE WHEN ?
+                    AND EXISTS(SELECT 1 FROM pploadingdate_settings WHERE id=1 AND protected_webhook IS NOT NULL)
+                    THEN 'pending' ELSE 'ready' END,delivery_detail=NULL WHERE task_id=?''',
+                    (digest, send_now, task_id))
 
     def request_stop(self, task_id):
         with self.connection() as connection:

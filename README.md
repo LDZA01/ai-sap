@@ -676,9 +676,11 @@ partial results. SQLite schema, existing readers/runners and dependencies are un
 ### Incoming Invoice (MIRO)
 
 Open **Incoming Invoice (MIRO)** in the same SAP Task Console as the other tasks.
-In **MIRO Config**, save the Input and Destination folders, the Teams Workflows
-Webhook, and the SAP Profiles. A stored SAP password belongs to the Windows
-account running the Worker. Keep the OneDrive Input folder available on that PC.
+In the global **SAP Config** menu, manage SAP Profiles shared by MIRO and
+PP Loading Date. Existing Profile records and IDs remain in place, so saved
+MIRO Jobs continue to use the same profiles. In **MIRO Config**, save the Input and Destination folders and the
+Teams Workflows Webhook. A stored SAP password belongs to the Windows account
+running the Worker. Keep the OneDrive Input folder available on that PC.
 
 Select the profile, **Simulate** or **Post**, and the invoice limit, then add the
 task to the shared queue. A queued task uses the input version it saw on submit.
@@ -689,13 +691,25 @@ and Teams use the same download path. The Teams link uses the console address
 used to add the task or save the scheduled job. Set `SAP_CONSOLE_PUBLIC_ORIGIN`
 if recipients use a different address to reach the console.
 
-In **MIRO Jobs**, save the days and time (Bangkok time), profile, mode, and invoice
-limit, then enable the job. Scheduled jobs use an SAP Profile with credentials in
-Windows Credential Manager and join the same queue as manual jobs. Keep SAP Task
-Console running. A scheduled occurrence is queued once and retries for up to 15
-minutes while the input is unavailable. The job list shows the latest status and
-task number. Disabling a job stops future admissions. Queued tasks can be cancelled
-from their cards.
+Open the central **Jobs** menu and choose a program. For MIRO, save the days and
+time (Bangkok time), profile, mode, and invoice limit, then enable the job. These
+jobs retain their existing MIRO schedule records and behavior.
+
+For PP Loading Date, save PPLoadingDate Config first, including the Source Folder,
+Webapp username/password, and SAP Profile. Then set the job name, days, and Bangkok
+time in **Jobs → PP Loading Date**. At each scheduled occurrence, the Worker scans
+the Source Folder and adds every stable `.xlsx` file that has not already been
+queued, ordered by Date modified from oldest to newest. Each file becomes a task
+in the same shared FIFO queue. If files or settings are unavailable, the Worker
+retries for up to 15 minutes; after that the occurrence is marked missed and waits
+for the next scheduled day. A completed file follows the existing PP workflow and
+moves to the configured Success Folder only after the SAP and Webapp steps are
+confirmed.
+
+Keep SAP Task Console and its Windows Worker running for scheduled jobs to run.
+The central job list shows the next run and latest outcome. Disabling a job stops
+future admissions; tasks already in the queue can still be cancelled from their
+cards.
 
 Before switching live MIRO work from the standalone Test console, stop that
 Worker and import its posting history into the new console while its queue is
@@ -704,6 +718,69 @@ stopped. The import retains both confirmed and uncertain Post attempts:
 ```powershell
 python -m app.miro 'D:\ChatGPT\RPA\SAP\.local-qas-open\data\tasks.sqlite3'
 ```
+
+### PPLoadingDate — Webapp import, SAP update, and result workbook
+
+The **PP Loading Date** tab lists all `.xlsx` files in its configured Source
+Folder, ordered by file modification time from oldest to newest. It adds one task
+per file to the shared queue. The Worker records the file version, copies a
+verified snapshot into that task's `inputs/` folder, imports the snapshot into
+the BI Service Webapp, waits for the import
+confirmation, and downloads the workbook. It opens each production order in SAP
+transaction CO02, checks the order and both dates, updates the existing `status`
+and `rpa` columns, and saves the order. Only the two known UiPath save
+confirmations (Scheduling and Cost Calculation) are accepted; a different or
+unconfirmed SAP screen stops the job. The UiPath skip condition for a production
+start date later than the finish date is retained and recorded as `SKIP`.
+
+The local review workbook is `outputs/pploadingdate_result.xlsx`. It adds the
+requested `Massage` column after Column F for each row's `ERROR` or `SKIP`
+reason. Two upload workbooks are prepared with the original template columns
+and without the review-only `Massage` column. The file at
+`outputs/zpppn002/PPLOAD.xlsx` contains only rows with both `status=Y`
+and `rpa=Y`; rows marked Error, Skip, or otherwise unconfirmed are removed.
+The file at `outputs/webapp-upload/<Planning name>.xlsx` retains all rows and
+their Y/N outcomes so BI Service can receive the complete row statuses. SAP
+transaction `ZPPPN002` receives only the success-only file at `P_INFILE`. The
+Worker copies it to `data/temp/PP<task token>/PPLOAD.xlsx` under the project
+folder before SAP and checks that this SAP path is no longer than 100 characters.
+The task keeps the audit copy under `outputs/zpppn002/PPLOAD.xlsx`. The all-row
+workbook remains named after the selected Planning option and is imported back
+into that option.
+If no rows pass, the Worker skips `ZPPPN002` and returns the Y/N statuses to
+BI Service. The Worker moves the unchanged source file into the configured
+`success` folder only after the applicable SAP and Webapp steps are confirmed.
+If either system's result is uncertain, the Source file stays in place and the
+task is halted for review.
+
+Completed runs, including row-level errors or skips that were returned to the
+Webapp, can be sent to Teams using the Webhook saved in PPLoadingDate Config.
+The Webhook is stored separately from MIRO's; each Teams card includes a
+protected link to the local review workbook. Failed or uncertain runs are not
+sent automatically.
+
+Before importing, the Worker matches the original source filename prefix to the
+same-named Planning option in the Webapp (`MDF 1`, `PB 2`, `แผนผลิต MDF`, or
+`Planning_MFC`). The backup file is stored internally as `source.xlsx`, so the
+Worker retains the original filename for this mapping. If no option matches, the
+task stops before Upload rather than using the currently selected plan. The short
+`PPLOAD.xlsx` filename used by ZPPPN002 is independent of the source and Planning
+filenames.
+
+PPLoadingDate Config stores the Webapp username, folder paths, and selected
+SAP Profile from the global SAP Config menu. This workflow requires an
+unchanged profile with its password stored in Windows Credential Manager. The
+Webapp password is stored in Windows Credential Manager. The Teams Workflow
+Webhook is protected for the Worker account, can be replaced or cleared in this
+form, and completed results can be resent from their task card. Saving a Webhook
+also makes older completed result files available for manual resend. Chrome automation uses Selenium;
+Selenium Manager can find and cache a matching driver, or `SE_CHROMEDRIVER` can
+point to a locally managed ChromeDriver on restricted networks.
+
+To test this feature checkout, start its existing `run_web_app.bat`. If the
+checkout has a `.venv`, the Batch uses that Python environment; otherwise it uses
+the Python available on `PATH`. It installs the listed dependencies if required,
+then starts the app on port 7000 with this checkout's own `data/` folder.
 
 ### Storage
 
@@ -721,8 +798,7 @@ SQLite uses WAL, short transactions, foreign keys, incremental vacuum and a WAL 
 threshold. Deleting a finished task removes only that task's directory and database records,
 checkpoints the WAL and reclaims a small batch of free pages. Download any files you need
 before deleting a task. Completed results are not deleted automatically; storage grows with
-retained tasks, and the UI provides deletion to reclaim space. No database server or new
-runtime package is required.
+retained tasks, and the UI provides deletion to reclaim space. No database server is required.
 
 Queue results always stay inside the task directory even if the BOM config specifies custom
 output/log folders. Standalone runners retain their configured output locations.

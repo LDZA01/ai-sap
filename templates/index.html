@@ -16,13 +16,17 @@
         <h1>SAP Task Console</h1>
         <p>เพิ่มงานไว้ แล้วให้ระบบทำต่อทีละงาน</p>
       </div>
-      <span class="connection-label" id="connection-label" role="status">กำลังเชื่อมต่อ…</span>
+      <div class="header-actions">
+        <button id="jobs-open" class="button secondary" type="button">◷ Jobs</button>
+        <button id="sap-config-open" class="button secondary" type="button">⚙ SAP Config</button>
+        <span class="connection-label" id="connection-label" role="status">กำลังเชื่อมต่อ…</span>
+      </div>
     </header>
 
     <section class="queue-bar" aria-label="สถานะคิวรวม">
       <div class="queue-status">
         <span class="status-dot" id="queue-dot"></span>
-        <div><strong id="queue-title">กำลังโหลดคิว</strong><p id="queue-subtitle">MM02, ME12, ME15, VK11 และ BOM ใช้คิวเดียวกัน เรียงตามลำดับที่เพิ่ม</p></div>
+      <div><strong id="queue-title">กำลังโหลดคิว</strong><p id="queue-subtitle">MM02, ME12, ME15, VK11, BOM, MIRO และ PPLoadingDate ใช้คิวเดียวกัน เรียงตามลำดับที่เพิ่ม</p></div>
       </div>
       <div class="queue-controls">
         <button id="queue-pause" class="button secondary" title="งานปัจจุบันทำต่อ แต่ยังไม่เริ่มงานถัดไป">พักคิว</button>
@@ -37,6 +41,7 @@
       <button id="tab-bom" class="tab" role="tab" aria-selected="false" aria-controls="panel-bom" tabindex="-1" data-tab="bom">SAP BOM Upload <span>CS01</span></button>
       <button id="tab-pricing" class="tab" role="tab" aria-selected="false" aria-controls="panel-pricing" tabindex="-1" data-tab="pricing">Sales Pricing <span>VK11</span></button>
       <button id="tab-miro" class="tab" role="tab" aria-selected="false" aria-controls="panel-miro" tabindex="-1" data-tab="miro">Incoming Invoice <span>MIRO</span></button>
+      <button id="tab-pploadingdate" class="tab" role="tab" aria-selected="false" aria-controls="panel-pploadingdate" tabindex="-1" data-tab="pploadingdate">PP Loading Date <span>Webapp</span></button>
     </nav>
 
     <section id="panel-mm02" class="tab-panel" role="tabpanel" aria-labelledby="tab-mm02">
@@ -291,26 +296,138 @@
           </div>
           <p class="form-notice notice" role="status" hidden></p>
         </form>
-        <form id="miro-profile-form">
+        <p class="form-hint">SAP Profile จัดการจากเมนูกลาง SAP Config ด้านบน และเลือกใช้ได้ทั้ง MIRO กับ PP Loading Date</p>
+      </details>
+      <div class="task-list-heading"><h3>งานในแท็บนี้ <span class="task-count-label">แสดง <span id="miro-count">0</span> งาน</span></h3><button class="button secondary" id="miro-more" type="button" hidden>ดูงานเก่าเพิ่มเติม</button></div>
+      <div id="miro-cards" class="task-zones" hidden>
+        {% for group, title in [('running', 'กำลังทำ'), ('queued', 'อยู่ในคิว'), ('finished', 'จบงานแล้ว')] %}
+        <section class="task-zone" data-group="{{ group }}" aria-labelledby="miro-{{ group }}-title">
+          <header class="task-zone-heading"><h4 id="miro-{{ group }}-title">{{ title }} <span class="badge" data-group-count>0</span></h4></header>
+          <div class="task-list"></div>
+          <p class="task-zone-empty" data-group-empty>ไม่มีงาน</p>
+        </section>
+        {% endfor %}
+      </div>
+      <div id="miro-empty" class="empty-state"><p>ยังไม่มีงาน MIRO ในคิว</p></div>
+    </section>
+
+    <section id="panel-pploadingdate" class="tab-panel" role="tabpanel" aria-labelledby="tab-pploadingdate" hidden>
+      <div class="section-heading">
+        <div><h2>PP Loading Date</h2><p>Import เข้า Webapp → Update CO02 และ ZPPPN002 → ส่งผลกลับ Webapp</p></div>
+        <span class="module-badge">Webapp + CO02</span>
+      </div>
+      <details class="upload-panel miro-config" open>
+        <summary>PPLoadingDate Config</summary>
+        <form id="pploadingdate-config-form">
           <div class="form-grid">
-            <label>SAP Profile <select name="id"></select></label>
-            <label>ชื่อ Profile <input name="display_name" type="text" maxlength="80" required></label>
-            <label>SAP Logon path <input name="sap_logon_path" type="text" required></label>
-            <label>SAP Logon connection <input name="connection_name" type="text" required></label>
-            <label>ระบบ <select name="environment"><option>PRD</option><option>QAS</option></select></label>
-            <label>Client <input name="client" type="text" inputmode="numeric" pattern="[0-9]{3}" value="240" required></label>
-            <label>SAP User <input name="username" type="text" autocomplete="off" required></label>
-            <label>Logon Language <input name="language" type="text" value="EN" maxlength="2" required></label>
-            <label>วิธีใช้รหัสผ่าน <select name="credential_mode"><option value="windows_credential_manager">Windows Credential Manager</option><option value="prompt_each_run">ถามที่ Worker ทุกครั้ง</option></select></label>
-            <label>รหัสผ่าน SAP <input name="password" type="password" autocomplete="new-password" placeholder="เว้นว่างเพื่อใช้รหัสเดิม"></label>
+            <label>Source Folder <input name="source_folder" type="text" required></label>
+            <label>Success Folder <input name="success_folder" type="text" required></label>
+            <label>Webapp <input name="webapp_url" type="text" readonly></label>
+            <label>Webapp Username <input name="webapp_username" type="text" maxlength="160" autocomplete="username" required></label>
+            <label>Webapp Password <input name="password" type="password" maxlength="255" autocomplete="new-password" placeholder="เว้นว่างเพื่อใช้รหัสเดิม"></label>
+            <label>SAP Profile สำหรับเพิ่มงานด้วยตนเอง <select name="sap_profile_id"></select></label>
+            <label>Teams Workflow Webhook <input name="webhook_url" type="password" autocomplete="off" placeholder="วาง Webhook จาก Teams Workflows"></label>
           </div>
-          <div class="form-footer"><button type="submit" class="button secondary">บันทึก SAP Profile</button></div>
+          <div class="form-footer">
+            <label class="miro-inline-choice"><input name="clear_password" type="checkbox"> ล้างรหัสผ่านที่บันทึกไว้</label>
+            <label class="miro-inline-choice"><input name="clear_webhook" type="checkbox"> ล้าง Webhook ที่บันทึกไว้</label>
+            <button type="submit" class="button secondary">บันทึก Config</button>
+          </div>
+          <p class="form-hint">เลือก SAP Profile จากเมนูกลาง SAP Config และใช้ Windows Credential Manager · Teams Webhook เก็บแยกจาก MIRO · รอบนี้ตรวจ CO02 และเขียนผลใน status/rpa โดยไม่ Save SAP</p>
           <p class="form-notice notice" role="status" hidden></p>
         </form>
       </details>
-      <details class="upload-panel miro-config">
-        <summary>MIRO Jobs · เพิ่มเข้าคิวตามเวลา</summary>
-        <form id="miro-job-form">
+      <section class="upload-panel">
+        <div class="section-heading">
+          <div><h3>ไฟล์ Excel ใน Source Folder</h3><p id="pploadingdate-files-summary" class="form-hint">กำลังอ่านรายการไฟล์…</p></div>
+          <div class="form-actions">
+            <button id="pploadingdate-refresh" class="button secondary" type="button">⟳ อ่านรายการใหม่</button>
+            <button id="pploadingdate-enqueue" class="button primary" type="button" disabled>＋ เพิ่มไฟล์ทั้งหมดเข้าคิว</button>
+          </div>
+        </div>
+        <div id="pploadingdate-files-table" class="table-wrap" role="region" aria-label="ไฟล์ PPLoadingDate ใน Source" tabindex="0" hidden>
+          <table aria-label="ไฟล์ PPLoadingDate ใน Source">
+          <thead><tr><th scope="col">ไฟล์</th><th scope="col">ขนาด</th><th scope="col">แก้ไขล่าสุด (Date modified)</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p id="pploadingdate-files-empty" class="empty-state" hidden>ไม่พบไฟล์ .xlsx ใน Source Folder</p>
+        <p class="form-notice notice" id="pploadingdate-files-notice" role="status" hidden></p>
+      </section>
+      <div class="task-list-heading"><h3>งานในแท็บนี้ <span class="task-count-label">แสดง <span id="pploadingdate-count">0</span> งาน</span></h3><button class="button secondary more-button" id="pploadingdate-more" type="button" hidden>ดูงานเก่าเพิ่มเติม</button></div>
+      <div id="pploadingdate-cards" class="task-zones" hidden>
+        {% for group, title in [('running', 'กำลังทำ'), ('queued', 'อยู่ในคิว'), ('finished', 'จบงานแล้ว')] %}
+        <section class="task-zone" data-group="{{ group }}" aria-labelledby="pploadingdate-{{ group }}-title">
+          <header class="task-zone-heading"><h4 id="pploadingdate-{{ group }}-title">{{ title }} <span class="badge" data-group-count>0</span></h4></header>
+          <div class="task-list"></div>
+          <p class="task-zone-empty" data-group-empty>ไม่มีงาน</p>
+        </section>
+        {% endfor %}
+      </div>
+      <div id="pploadingdate-empty" class="empty-state"><p>ยังไม่มีงาน PPLoadingDate ในคิว</p></div>
+    </section>
+
+    <footer class="app-footer">เก็บผลทุกรายการจนกดลบงาน · ดูรายละเอียดทั้งหมดได้ทีละหน้า หรือดาวน์โหลด Excel · ลบงานที่จบแล้วเพื่อคืนพื้นที่ได้</footer>
+  </main>
+
+  <dialog id="sap-config-dialog" class="sap-config-dialog" aria-labelledby="sap-config-title">
+    <div class="sap-config-dialog-content">
+      <div class="sap-config-dialog-heading">
+        <div>
+          <h2 id="sap-config-title">SAP Config</h2>
+          <p>จัดการ SAP Profile กลางที่ใช้ร่วมกันใน SAP Task Console</p>
+        </div>
+        <button type="button" class="dialog-close" id="sap-config-close" aria-label="ปิด SAP Config">×</button>
+      </div>
+      <form id="sap-profile-form">
+        <div class="form-grid">
+          <label>SAP Profile <select name="id"></select></label>
+          <label>ชื่อ Profile <input name="display_name" type="text" maxlength="80" required></label>
+          <label>SAP Logon path <input name="sap_logon_path" type="text" required></label>
+          <label>SAP Logon connection <input name="connection_name" type="text" required></label>
+          <label>ระบบ <select name="environment"><option>PRD</option><option>QAS</option></select></label>
+          <label>Client <input name="client" type="text" inputmode="numeric" pattern="[0-9]{3}" value="240" required></label>
+          <label>SAP User <input name="username" type="text" autocomplete="off" required></label>
+          <label>Logon Language <input name="language" type="text" value="EN" maxlength="2" required></label>
+          <label>วิธีใช้รหัสผ่าน <select name="credential_mode"><option value="windows_credential_manager">Windows Credential Manager</option><option value="prompt_each_run">ถามที่ Worker ทุกครั้ง</option></select></label>
+          <label>รหัสผ่าน SAP <input name="password" type="password" autocomplete="new-password" placeholder="เว้นว่างเพื่อใช้รหัสเดิม"></label>
+        </div>
+        <div class="form-footer"><button type="submit" class="button primary">บันทึก SAP Profile</button></div>
+        <p class="form-hint">รหัสผ่านเก็บใน Windows Credential Manager ของบัญชี Worker · MIRO และ PP Loading Date เลือกใช้ Profile จากรายการนี้</p>
+        <p class="form-notice notice" role="status" hidden></p>
+      </form>
+      <section class="sap-profile-records" aria-labelledby="sap-profile-records-title">
+        <h3 id="sap-profile-records-title">SAP Profiles ที่บันทึกไว้</h3>
+        <p class="form-hint">วันที่เพิ่มเริ่มบันทึกตั้งแต่เวอร์ชันนี้ · Profile เดิมจะแสดงว่าไม่ทราบวันที่ เพราะฐานข้อมูลเดิมไม่มีข้อมูลวันสร้าง</p>
+        <div id="sap-profile-table" class="table-wrap" role="region" aria-label="รายการ SAP Profiles" tabindex="0" hidden>
+          <table aria-label="SAP Profiles ที่บันทึกไว้">
+            <thead><tr><th scope="col">ชื่อ Profile</th><th scope="col">ระบบ / Client</th><th scope="col">SAP User</th><th scope="col">วันที่เพิ่ม</th><th scope="col">สถานะ</th><th scope="col">แก้ไข</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p id="sap-profile-empty" class="form-hint" hidden>ยังไม่มี SAP Profile ที่บันทึกไว้</p>
+      </section>
+    </div>
+  </dialog>
+
+  <dialog id="jobs-dialog" class="sap-config-dialog jobs-dialog" aria-labelledby="jobs-title">
+    <div class="sap-config-dialog-content">
+      <div class="sap-config-dialog-heading">
+        <div>
+          <h2 id="jobs-title">Jobs</h2>
+          <p>ตั้งตารางทำงานจากโปรแกรมต่าง ๆ · งานตามเวลาจะเข้าคิว SAP รวม</p>
+        </div>
+        <button type="button" class="dialog-close" id="jobs-close" aria-label="ปิด Jobs">×</button>
+      </div>
+      <label class="jobs-program-select">Program
+        <select id="jobs-program">
+          <option value="miro">Incoming Invoice (MIRO)</option>
+          <option value="pploadingdate">PP Loading Date</option>
+        </select>
+      </label>
+      <section id="jobs-miro-panel" class="jobs-program-panel">
+        <form id="miro-job-form" class="upload-panel">
+          <h3>ตั้ง Job · MIRO</h3>
           <div class="form-grid miro-job-grid">
             <label>MIRO Job <select name="id"></select></label>
             <label>ชื่อ Job <input name="name" type="text" maxlength="80" required></label>
@@ -332,7 +449,7 @@
           <div class="form-footer">
             <div>
               <label class="miro-inline-choice"><input name="enabled" type="checkbox"> เปิดใช้งาน Job</label>
-              <p class="form-hint">ถ้าไฟล์ยังไม่พร้อม ระบบจะลองใหม่ภายใน 15 นาที</p>
+              <p class="form-hint">ถ้าไฟล์หรือการตั้งค่ายังไม่พร้อม ระบบจะลองใหม่ภายใน 15 นาที</p>
             </div>
             <div class="form-actions">
               <button id="miro-disable-job" type="button" class="button secondary" hidden>หยุด Job</button>
@@ -347,22 +464,48 @@
             <tbody></tbody>
           </table>
         </div>
-      </details>
-      <div class="task-list-heading"><h3>งานในแท็บนี้ <span class="task-count-label">แสดง <span id="miro-count">0</span> งาน</span></h3><button class="button secondary" id="miro-more" type="button" hidden>ดูงานเก่าเพิ่มเติม</button></div>
-      <div id="miro-cards" class="task-zones" hidden>
-        {% for group, title in [('running', 'กำลังทำ'), ('queued', 'อยู่ในคิว'), ('finished', 'จบงานแล้ว')] %}
-        <section class="task-zone" data-group="{{ group }}" aria-labelledby="miro-{{ group }}-title">
-          <header class="task-zone-heading"><h4 id="miro-{{ group }}-title">{{ title }} <span class="badge" data-group-count>0</span></h4></header>
-          <div class="task-list"></div>
-          <p class="task-zone-empty" data-group-empty>ไม่มีงาน</p>
-        </section>
-        {% endfor %}
-      </div>
-      <div id="miro-empty" class="empty-state"><p>ยังไม่มีงาน MIRO ในคิว</p></div>
-    </section>
-
-    <footer class="app-footer">เก็บผลทุกรายการจนกดลบงาน · ดูรายละเอียดทั้งหมดได้ทีละหน้า หรือดาวน์โหลด Excel · ลบงานที่จบแล้วเพื่อคืนพื้นที่ได้</footer>
-  </main>
+      </section>
+      <section id="jobs-pploadingdate-panel" class="jobs-program-panel" hidden>
+        <form id="pploadingdate-job-form" class="upload-panel">
+          <h3>ตั้ง Job · PP Loading Date</h3>
+          <p id="pploadingdate-job-config" class="form-hint">ใช้ Source Folder และ Webapp จาก PPLoadingDate Config · เลือก SAP Profile แยกสำหรับ Job นี้</p>
+          <div class="form-grid miro-job-grid">
+            <label>PP Loading Date Job <select name="id"></select></label>
+            <label>ชื่อ Job <input name="name" type="text" maxlength="80" required></label>
+            <label>SAP Profile <select name="profile_id" required></select></label>
+            <label>เวลา (ประเทศไทย)
+              <input name="time" type="text" maxlength="5" placeholder="06:00" pattern="(?:[01][0-9]|2[0-3]):[0-5][0-9]" required>
+              <span class="field-note">รูปแบบ 24 ชั่วโมง เช่น 06:00</span>
+            </label>
+          </div>
+          <fieldset class="miro-job-days">
+            <legend>วันที่ให้ตรวจ Source และเพิ่มไฟล์เข้าคิว</legend>
+            {% for day, label in [(0, 'จันทร์'), (1, 'อังคาร'), (2, 'พุธ'), (3, 'พฤหัสบดี'), (4, 'ศุกร์'), (5, 'เสาร์'), (6, 'อาทิตย์')] %}
+            <label class="miro-inline-choice"><input name="days" type="checkbox" value="{{ day }}"{% if day < 5 %} checked{% endif %}> {{ label }}</label>
+            {% endfor %}
+          </fieldset>
+          <div class="form-footer">
+            <div>
+              <label class="miro-inline-choice"><input name="enabled" type="checkbox"> เปิดใช้งาน Job</label>
+              <p class="form-hint">ระบบนำไฟล์ .xlsx เข้า Shared Queue ตาม Date modified · เก่าสุดก่อน และลองใหม่ภายใน 15 นาที</p>
+            </div>
+            <div class="form-actions">
+              <button id="pploadingdate-disable-job" type="button" class="button secondary" hidden>หยุด Job</button>
+              <button type="submit" class="button secondary">บันทึก PP Loading Date Job</button>
+            </div>
+          </div>
+          <p class="form-notice notice" role="status" hidden></p>
+        </form>
+        <div id="pploadingdate-job-table" class="table-wrap" role="region" aria-label="รายการ PP Loading Date Jobs" tabindex="0" hidden>
+          <table aria-label="ตาราง PP Loading Date Jobs">
+            <thead><tr><th scope="col">Job / ตารางเวลา</th><th scope="col">SAP Profile</th><th scope="col">รอบถัดไป</th><th scope="col">ผลล่าสุด</th><th scope="col">จัดการ</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+      <p class="form-hint jobs-runtime-note">ให้เปิด SAP Task Console และ Windows Worker ไว้ตามเวลาที่กำหนด · ทุกโปรแกรมใช้คิว SAP เดียวกัน</p>
+    </div>
+  </dialog>
 
   <dialog id="delete-dialog" class="delete-dialog" aria-labelledby="delete-dialog-title" aria-describedby="delete-dialog-description delete-dialog-note">
     <div class="delete-dialog-content">

@@ -8,6 +8,7 @@ import shutil
 import threading
 from dataclasses import replace
 from pathlib import Path
+from uuid import uuid4
 
 from app.characteristic_process import run_characteristic_process
 from app.info_record_process import run_info_record_process
@@ -66,6 +67,7 @@ class TaskQueue:
         self._mutex = threading.RLock()
         self._thread = None
         self._schedule_thread = None
+        self._pploadingdate_schedule_thread = None
         self._active_id = None
         self._active_stop = None
         self._progress_error = None
@@ -82,6 +84,7 @@ class TaskQueue:
             self.tasks_dir.mkdir(parents=True, exist_ok=True)
             self.store.initialize()
             self.store.recover_miro_deliveries()
+            self.store.recover_pploadingdate_deliveries()
             for task_id in self.store.recover():
                 directory = self.task_dir(task_id)
                 outputs = list((directory / "outputs").glob("*.xlsx"))
@@ -94,6 +97,9 @@ class TaskQueue:
             self._thread.start()
             self._schedule_thread = threading.Thread(target=self._schedule_miro, name="miro-job-scheduler", daemon=False)
             self._schedule_thread.start()
+            self._pploadingdate_schedule_thread = threading.Thread(
+                target=self._schedule_pploadingdate, name="pploadingdate-job-scheduler", daemon=False)
+            self._pploadingdate_schedule_thread.start()
         except Exception:
             self.close()
             raise
@@ -106,6 +112,8 @@ class TaskQueue:
         self._wake.set()
         if self._schedule_thread is not None and self._schedule_thread.is_alive():
             self._schedule_thread.join()
+        if self._pploadingdate_schedule_thread is not None and self._pploadingdate_schedule_thread.is_alive():
+            self._pploadingdate_schedule_thread.join()
         if self._thread is not None and self._thread.is_alive():
             # Do not release ownership while SAP is still finishing its current item.
             self._thread.join()
@@ -120,6 +128,16 @@ class TaskQueue:
                 self._wake.set()
 
         run_schedule_loop(self.store, notify, self._shutdown)
+
+    def _schedule_pploadingdate(self):
+        from app.pploadingdate.schedule import run_schedule_loop
+
+        def notify(enqueued):
+            self.changed()
+            if enqueued:
+                self._wake.set()
+
+        run_schedule_loop(self.store, self, notify, self._shutdown)
 
     def task_dir(self, task_id):
         if not re.fullmatch(r"[a-f0-9]{32}", task_id):
@@ -146,12 +164,44 @@ class TaskQueue:
         self._wake.set()
         return task
 
+    def enqueue_pploadingdate(self, task_id, source, settings):
+        task, created = self.store.create_pploadingdate_task(task_id, source, settings)
+        if created:
+            self.changed()
+            self._wake.set()
+        return task, created
+
     def retry_miro_delivery(self, task_id):
         if not self.store.retry_miro_delivery(task_id):
             return False
         self.changed()
         self._wake.set()
         return True
+
+    def retry_pploadingdate_delivery(self, task_id):
+        if not self.store.retry_pploadingdate_delivery(task_id):
+            return False
+        self.changed()
+        self._wake.set()
+        return True
+
+    def prepare_pploadingdate_result_deliveries(self, origin):
+        prepared = 0
+        for item in self.store.pploadingdate_results_without_delivery():
+            try:
+                directory = self.task_dir(item['task_id']).resolve()
+                path = (directory / item['output_name']).resolve()
+                if not path.is_relative_to(directory) or not path.is_file():
+                    continue
+                digest = sha256(path.read_bytes()).hexdigest()
+                if self.store.prepare_pploadingdate_result_delivery(item['task_id'], digest, origin, uuid4().hex):
+                    prepared += 1
+            except (OSError, RuntimeError) as exc:
+                logging.getLogger(__name__).warning('Could not prepare previous PPLoadingDate result %s (%s)',
+                                                    item['task_id'], type(exc).__name__)
+        if prepared:
+            self.changed()
+        return prepared
 
     def stop(self, task_id):
         task = self.store.request_stop(task_id)
@@ -205,6 +255,10 @@ class TaskQueue:
                 from app.miro.job import run_miro_job
 
                 return run_miro_job(self.store, task, directory, stop, progress)
+            if task['kind'] == 'pploadingdate':
+                from app.pploadingdate.runner import run_import_job
+
+                return run_import_job(self.store, task, directory, stop, progress)
             if task["kind"] == "pricing":
                 return run_pricing_process(
                     directory / "config.xlsx", directory / "source.xlsx", directory,
@@ -256,6 +310,10 @@ class TaskQueue:
                 if delivery is not None:
                     self._deliver_miro(delivery)
                     continue
+                delivery = self.store.claim_pploadingdate_delivery()
+                if delivery is not None:
+                    self._deliver_pploadingdate(delivery)
+                    continue
                 task = self.store.claim_next()
                 if task is None:
                     self._wake.wait(1)
@@ -291,15 +349,25 @@ class TaskQueue:
             state = "failed" if result.halted else "stopped" if result.stopped else "completed"
             message = result.halt_reason if result.halted else "หยุดแล้ว ผลที่ทำเสร็จยังดาวน์โหลดได้" if result.stopped else "เสร็จแล้ว มีข้อผิดพลาดบางรายการ" if result.error_count else "เสร็จแล้ว"
             miro_delivery = None
+            pploadingdate_delivery = None
             if task['kind'] == 'miro' and getattr(result, 'digest', ''):
                 miro_delivery = result.digest, state == 'completed' and result.notify
                 if result.message and not result.halted:
                     message += ' · ' + result.message
+            output_name = self._artifact_name(result.output_path, directory)
+            if task['kind'] == 'pploadingdate' and state == 'completed' and output_name:
+                try:
+                    digest = sha256((directory / output_name).read_bytes()).hexdigest()
+                    pploadingdate_delivery = digest, True
+                except OSError as exc:
+                    logging.getLogger(__name__).warning('PPLoadingDate result digest unavailable for %s (%s)',
+                                                        task['id'], type(exc).__name__)
             if result.halted and getattr(result, 'pause_queue', True):
                 self.store.pause(True, result.halt_reason or "SAP ไม่พร้อม กรุณาตรวจสอบก่อนเริ่มคิว")
             self.store.finish(task["id"], state, message,
-                              self._artifact_name(result.output_path, directory),
-                              self._artifact_name(result.log_path, directory), result, miro_delivery=miro_delivery)
+                              output_name,
+                              self._artifact_name(result.log_path, directory), result, miro_delivery=miro_delivery,
+                              pploadingdate_delivery=pploadingdate_delivery)
             if miro_delivery is not None and state == 'completed' and result.remove_source and not stop.is_set():
                 self._remove_miro_input(task['id'], result.remove_source)
         except Exception as exc:
@@ -350,4 +418,26 @@ class TaskQueue:
             status, detail = 'unconfirmed', 'TEAMS_SUBMISSION_UNCONFIRMED'
             logging.getLogger(__name__).warning('MIRO Teams delivery for %s (%s)', task_id, type(exc).__name__)
         self.store.finish_miro_delivery(task_id, status, detail)
+        self.changed()
+
+    def _deliver_pploadingdate(self, delivery):
+        from app.pploadingdate.delivery import send_result
+
+        task_id = delivery['task_id']
+        directory = self.task_dir(task_id)
+        try:
+            task = self.store.get(task_id)
+            name = task['output_name'] if task else None
+            if not name or self._artifact_name(directory / name, directory) is None:
+                status, detail = 'failed', 'DELIVERY_INPUT_UNAVAILABLE'
+            elif sha256((directory / name).read_bytes()).hexdigest() != delivery['result_sha256']:
+                status, detail = 'failed', 'WORKBOOK_CHANGED'
+            elif not delivery['protected_webhook']:
+                status, detail = 'ready', None
+            else:
+                status, detail = send_result(delivery)
+        except Exception as exc:
+            status, detail = 'unconfirmed', 'TEAMS_SUBMISSION_UNCONFIRMED'
+            logging.getLogger(__name__).warning('PPLoadingDate Teams delivery for %s (%s)', task_id, type(exc).__name__)
+        self.store.finish_pploadingdate_delivery(task_id, status, detail)
         self.changed()
