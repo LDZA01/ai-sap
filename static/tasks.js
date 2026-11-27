@@ -12,8 +12,10 @@
   formats.miro_simulate = 'MIRO · Simulate';
   formats.miro_post = 'MIRO · Post';
   const miroForm = document.getElementById('form-miro');
-  const kinds = miroForm ? ['mm02', 'bom', 'pricing', 'miro'] : ['mm02', 'bom', 'pricing'];
-  const tabHashes = {mm02: '#updates', bom: '#bom', pricing: '#pricing', miro: '#miro'};
+  const pploadingdateForm = document.getElementById('pploadingdate-config-form');
+  formats.pploadingdate = 'PPLoadingDate · Webapp + SAP Update';
+  const kinds = ['mm02', 'bom', 'pricing', ...(miroForm ? ['miro'] : []), ...(pploadingdateForm ? ['pploadingdate'] : [])];
+  const tabHashes = {mm02: '#updates', bom: '#bom', pricing: '#pricing', miro: '#miro', pploadingdate: '#pploadingdate'};
   const cards = Object.fromEntries(kinds.map(kind => [kind, new Map()]));
   const historyCursor = Object.fromEntries(kinds.map(kind => [kind, null]));
   const historyLoaded = Object.fromEntries(kinds.map(kind => [kind, false]));
@@ -59,6 +61,9 @@
     const task = record.task;
     document.getElementById('delete-task-meta').textContent = 'Task #' + task.seq + ' · ' + formats[task.format_name];
     document.getElementById('delete-task-filename').textContent = task.filename;
+    document.getElementById('delete-dialog-note').textContent = task.kind === 'pploadingdate'
+      ? 'ลบไฟล์ผลและ Log ของ Task นี้ · ไฟล์ต้นฉบับยังอยู่ใน Source Folder'
+      : 'รวมไฟล์ต้นฉบับ Excel ผลลัพธ์ รายละเอียดทุกรายการ และ log · ดาวน์โหลดไฟล์ที่ต้องการเก็บก่อนยืนยันลบ';
     deleteError.hidden = true;
     deleteError.textContent = '';
     deleteConfirm.textContent = 'ลบงานและไฟล์';
@@ -336,9 +341,18 @@
 
   if (miroForm) {
     const settingsForm = document.getElementById('miro-settings-form');
-    const profileForm = document.getElementById('miro-profile-form');
+    const profileForm = document.getElementById('sap-profile-form');
+    const profileTable = document.getElementById('sap-profile-table');
+    const profileTableBody = profileTable.querySelector('tbody');
+    const profileEmpty = document.getElementById('sap-profile-empty');
+    const sapConfigDialog = document.getElementById('sap-config-dialog');
+    const sapConfigOpen = document.getElementById('sap-config-open');
+    const sapConfigClose = document.getElementById('sap-config-close');
     const jobForm = document.getElementById('miro-job-form');
-    const jobDetails = jobForm.closest('details');
+    const jobsDialog = document.getElementById('jobs-dialog');
+    const jobsOpen = document.getElementById('jobs-open');
+    const jobsClose = document.getElementById('jobs-close');
+    const jobsProgram = document.getElementById('jobs-program');
     const jobTable = document.getElementById('miro-job-table');
     const disableJob = document.getElementById('miro-disable-job');
     const addButton = miroForm.querySelector('.add-button');
@@ -350,9 +364,50 @@
     let submittingMiro = false;
     let miroRequestKey = null;
     let savingJob = false;
+    let loadingCentralProfiles = false;
 
     const jsonOptions = (method, value) => ({method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(value)});
     const setMiroButton = () => { addButton.disabled = submittingMiro || !sourceConfigured || !runProfile.value; };
+
+    function showJobProgram() {
+      const selected = jobsProgram.value;
+      document.getElementById('jobs-miro-panel').hidden = selected !== 'miro';
+      document.getElementById('jobs-pploadingdate-panel').hidden = selected !== 'pploadingdate';
+      if (selected === 'miro') refreshJobs();
+      else window.dispatchEvent(new Event('pploadingdate-jobs-refresh'));
+    }
+
+    jobsOpen.addEventListener('click', () => {
+      if (!jobsDialog.open) jobsDialog.showModal();
+      showJobProgram();
+    });
+    jobsClose.addEventListener('click', () => jobsDialog.close());
+    jobsDialog.addEventListener('click', event => {
+      if (event.target === jobsDialog) jobsDialog.close();
+    });
+    jobsProgram.addEventListener('change', showJobProgram);
+
+    sapConfigOpen.addEventListener('click', async () => {
+      if (!sapConfigDialog.open) sapConfigDialog.showModal();
+      if (loadingCentralProfiles) return;
+      loadingCentralProfiles = true;
+      profileForm.querySelector('button[type="submit"]').disabled = true;
+      const currentProfile = editProfile.value;
+      try {
+        const result = await api('/api/sap/profiles');
+        refreshMiroProfiles(result.profiles || [], currentProfile || undefined);
+        renderSapProfileTable(result.profiles || []);
+      } catch (error) {
+        notice(profileForm, error.message, true);
+      } finally {
+        loadingCentralProfiles = false;
+        profileForm.querySelector('button[type="submit"]').disabled = false;
+      }
+    });
+    sapConfigClose.addEventListener('click', () => sapConfigDialog.close());
+    sapConfigDialog.addEventListener('click', event => {
+      if (event.target === sapConfigDialog) sapConfigDialog.close();
+    });
 
 
     function updateInvoiceLimit(form) {
@@ -392,6 +447,46 @@
       }
       profileForm.elements.password.value = '';
       profileForm.elements.password.disabled = profileForm.elements.credential_mode.value === 'prompt_each_run';
+    }
+
+    function renderSapProfileTable(items) {
+      profileTableBody.replaceChildren();
+      profileTable.hidden = !items.length;
+      profileEmpty.hidden = items.length > 0;
+      const newestFirst = [...items].sort((first, second) =>
+        (Number(second.created_at) || 0) - (Number(first.created_at) || 0));
+      for (const item of newestFirst) {
+        const row = document.createElement('tr');
+        const name = document.createElement('td');
+        const system = document.createElement('td');
+        const user = document.createElement('td');
+        const added = document.createElement('td');
+        const status = document.createElement('td');
+        const action = document.createElement('td');
+        name.textContent = item.display_name;
+        system.textContent = item.environment + ' / ' + item.client;
+        user.textContent = item.username;
+        added.textContent = item.created_at
+          ? new Date(item.created_at * 1000).toLocaleString('th-TH', {
+            year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+          })
+          : 'ข้อมูลเดิม · ไม่ทราบวันที่';
+        status.textContent = item.ready ? 'พร้อมใช้' : item.credential_mode === 'prompt_each_run'
+          ? 'ถามรหัสผ่านที่ Worker' : 'ตรวจ Config';
+        const editButton = document.createElement('button');
+        editButton.type = 'button';
+        editButton.className = 'button secondary sap-profile-edit';
+        editButton.textContent = 'แก้ไข';
+        editButton.addEventListener('click', () => {
+          editProfile.value = item.id;
+          loadMiroProfile();
+          profileForm.scrollIntoView({behavior: 'smooth', block: 'start'});
+          profileForm.elements.display_name.focus({preventScroll: true});
+        });
+        action.append(editButton);
+        row.append(name, system, user, added, status, action);
+        profileTableBody.append(row);
+      }
     }
 
     function refreshMiroProfiles(items, selected) {
@@ -441,8 +536,11 @@
       button.disabled = true;
       const data = Object.fromEntries(new FormData(profileForm));
       try {
-        const profile = await api('/api/miro/profile', jsonOptions('PUT', data));
-        refreshMiroProfiles([...profiles.filter(item => item.id !== profile.id), profile], profile.id);
+        const profile = await api('/api/sap/profiles', jsonOptions('PUT', data));
+        const updatedProfiles = [...profiles.filter(item => item.id !== profile.id), profile];
+        refreshMiroProfiles(updatedProfiles, profile.id);
+        renderSapProfileTable(updatedProfiles);
+        window.dispatchEvent(new CustomEvent('sap-profiles-updated', {detail: updatedProfiles}));
         miroRequestKey = null;
         notice(profileForm, 'บันทึก SAP Profile แล้ว');
       } catch (error) {
@@ -562,14 +660,13 @@
     }
 
     async function refreshJobs() {
-      if (savingJob || !jobDetails.open || document.getElementById('panel-miro').hidden) return;
+      if (savingJob || !jobsDialog.open || jobsProgram.value !== 'miro') return;
       try {
         const data = await api('/api/miro/schedules');
         if (!savingJob) showJobs(data.jobs);
       } catch (error) { notice(jobForm, error.message, true); }
     }
 
-    jobDetails.addEventListener('toggle', refreshJobs);
     setInterval(refreshJobs, 10000);
     jobForm.elements.id.addEventListener('change', loadJob);
     jobForm.addEventListener('submit', async event => {
@@ -720,7 +817,8 @@
         const button = event.currentTarget;
         button.disabled = true;
         try {
-          await api('/api/miro/tasks/' + task.id + '/teams', {method: 'POST'});
+          const route = task.kind === 'pploadingdate' ? '/api/pploadingdate/tasks/' : '/api/miro/tasks/';
+          await api(route + task.id + '/teams', {method: 'POST'});
           await refresh();
         } catch (error) { showError(error); }
         finally { button.disabled = false; }
@@ -732,7 +830,7 @@
     element.classList.toggle('has-errors', task.state === 'completed' && task.error > 0);
     element.querySelector('.task-number').textContent = 'Task #' + task.seq;
     element.querySelector('.task-type').textContent = formats[task.format_name];
-    const identifierLabel = task.kind === 'miro' ? 'Billing Document' : task.format_name === 'info_record_flag' ? 'Info Rec.' : task.format_name === 'zpl1' ? 'HPL Key' : task.format_name === 'zpd6' ? 'Reference' : 'Material';
+    const identifierLabel = task.kind === 'pploadingdate' ? 'Production Order' : task.kind === 'miro' ? 'Billing Document' : task.format_name === 'info_record_flag' ? 'Info Rec.' : task.format_name === 'zpl1' ? 'HPL Key' : task.format_name === 'zpd6' ? 'Reference' : 'Material';
     element.querySelector('.row-identifier-heading').textContent = identifierLabel;
     element.querySelector('.row-columns').textContent = 'Row · ' + identifierLabel + ' · Status';
     const flagSummary = element.querySelector('.task-flag-actions');
@@ -763,8 +861,12 @@
         sent: 'Teams Workflow รับคำขอแล้ว', failed: 'ส่งเข้า Teams ไม่สำเร็จ',
         unconfirmed: 'ตรวจแชตหรือประวัติ Workflow ก่อนส่งซ้ำ'}[task.teams_status] || '')
         + (task.teams_status !== 'sent' && task.teams_detail ? ' · ' + task.teams_detail : '');
+      if (task.kind === 'pploadingdate' && task.teams_status === 'ready' && !task.teams_configured) {
+        teams.textContent = 'บันทึก Teams Webhook ก่อนส่งผลเข้า Teams';
+      }
     }
-    element.querySelector('.miro-retry-teams').hidden = !['ready', 'failed', 'unconfirmed'].includes(task.teams_status);
+    element.querySelector('.miro-retry-teams').hidden = !['ready', 'failed', 'unconfirmed'].includes(task.teams_status)
+      || (task.kind === 'pploadingdate' && task.teams_status === 'ready' && !task.teams_configured);
     for (const [selector, url] of [['.result-link', task.result_url], ['.log-link', task.log_url]]) {
       const link = element.querySelector(selector);
       link.hidden = !url;
@@ -868,6 +970,320 @@
       } catch (error) { showError(error); }
       finally { button.disabled = false; }
     });
+  }
+
+  if (pploadingdateForm) {
+    const filesSummary = document.getElementById('pploadingdate-files-summary');
+    const filesTable = document.getElementById('pploadingdate-files-table');
+    const filesBody = filesTable.querySelector('tbody');
+    const filesEmpty = document.getElementById('pploadingdate-files-empty');
+    const filesNotice = document.getElementById('pploadingdate-files-notice');
+    const refreshFilesButton = document.getElementById('pploadingdate-refresh');
+    const enqueueFilesButton = document.getElementById('pploadingdate-enqueue');
+    const configNotice = pploadingdateForm.querySelector('.form-notice');
+    const sapProfileSelect = pploadingdateForm.elements.namedItem('sap_profile_id');
+    let pploadingdateConfig = null;
+    let pploadingdateFiles = [];
+    let loadingFiles = false;
+    let savingConfig = false;
+    let submittingFiles = false;
+    const pploadingdateJobForm = document.getElementById('pploadingdate-job-form');
+    const pploadingdateJobConfig = document.getElementById('pploadingdate-job-config');
+    const pploadingdateJobTable = document.getElementById('pploadingdate-job-table');
+    const pploadingdateDisableJob = document.getElementById('pploadingdate-disable-job');
+    let pploadingdateJobs = [];
+    let savingPploadingdateJob = false;
+
+    function setPploadingdateNotice(element, message, isError = false) {
+      element.textContent = message;
+      element.classList.toggle('error', isError);
+      element.hidden = !message;
+    }
+
+    function updatePploadingdateButtons() {
+      const selectedSapProfile = pploadingdateConfig?.sap_profiles?.find(profile => profile.id === sapProfileSelect.value);
+      const configReady = Boolean(pploadingdateConfig?.has_password && selectedSapProfile?.ready
+        && pploadingdateConfig.sap_profile_id === sapProfileSelect.value);
+      pploadingdateForm.setAttribute('aria-busy', String(savingConfig));
+      pploadingdateForm.querySelector('button[type="submit"]').disabled = savingConfig || !selectedSapProfile?.ready;
+      refreshFilesButton.disabled = loadingFiles || submittingFiles;
+      enqueueFilesButton.disabled = (loadingFiles || submittingFiles || !pploadingdateFiles.length
+        || !configReady);
+      enqueueFilesButton.textContent = submittingFiles ? 'กำลังเพิ่มเข้าคิว…' : '＋ เพิ่มไฟล์ทั้งหมดเข้าคิว';
+    }
+
+    function updatePploadingdateJobConfig() {
+      const profile = pploadingdateConfig?.sap_profiles?.find(item => item.id === pploadingdateConfig.sap_profile_id);
+      if (!pploadingdateConfig) {
+        pploadingdateJobConfig.textContent = 'บันทึก PPLoadingDate Config ก่อนเปิด Job';
+        return;
+      }
+      pploadingdateJobConfig.textContent = `Source: ${pploadingdateConfig.source_folder} · SAP Profile: ${profile?.display_name || 'ไม่พบ Profile'} · Webapp ${pploadingdateConfig.has_password ? 'พร้อม' : 'ยังไม่ได้บันทึกรหัสผ่าน'}`;
+    }
+
+    function loadPploadingdateJob() {
+      const saved = pploadingdateJobs.find(item => item.id === pploadingdateJobForm.elements.id.value);
+      pploadingdateJobForm.elements.name.value = saved?.name || '';
+      pploadingdateJobForm.elements.time.value = saved?.time || '';
+      pploadingdateJobForm.elements.enabled.checked = Boolean(saved?.enabled);
+      const days = new Set(saved?.days || [0, 1, 2, 3, 4]);
+      for (const input of pploadingdateJobForm.querySelectorAll('[name="days"]')) input.checked = days.has(Number(input.value));
+      pploadingdateDisableJob.hidden = !saved?.enabled;
+    }
+
+    function renderPploadingdateJobs(updated, selection) {
+      const select = pploadingdateJobForm.elements.id;
+      const current = selection ?? select.value;
+      if (JSON.stringify(pploadingdateJobs.map(({id, name}) => [id, name]))
+          !== JSON.stringify(updated.map(({id, name}) => [id, name]))) {
+        select.replaceChildren(new Option('เพิ่ม PP Loading Date Job ใหม่', ''), ...updated.map(job => new Option(job.name, job.id)));
+      } else if (!select.options.length) {
+        select.add(new Option('เพิ่ม PP Loading Date Job ใหม่', ''));
+      }
+      pploadingdateJobs = updated;
+      select.value = current;
+      if (selection !== undefined) loadPploadingdateJob();
+      pploadingdateDisableJob.hidden = !pploadingdateJobs.find(job => job.id === select.value)?.enabled;
+
+      const jobDate = new Intl.DateTimeFormat('th-TH', {
+        timeZone: 'Asia/Bangkok', dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23',
+      });
+      const weekdays = ['จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.', 'อา.'];
+      const rows = updated.map(job => {
+        const row = document.createElement('tr');
+        const addCell = (title, detail) => {
+          const cell = row.insertCell();
+          const primary = document.createElement('span');
+          primary.className = 'miro-job-primary';
+          primary.textContent = title;
+          cell.append(primary);
+          if (detail) {
+            const secondary = document.createElement('span');
+            secondary.className = 'miro-job-detail';
+            secondary.textContent = detail;
+            cell.append(secondary);
+          }
+        };
+        const lastStatus = {queued: 'เพิ่มเข้าคิวแล้ว', waiting: 'รอไฟล์หรือการตั้งค่า', missed: 'ข้ามรอบนี้', cancelled: 'หยุด Job'}[job.last_status];
+        const last = [job.last_slot ? jobDate.format(job.last_slot * 1000) : '',
+          job.last_task_seq ? 'Task #' + job.last_task_seq : '', job.last_detail].filter(Boolean).join(' · ');
+        addCell(job.name, `${job.days.map(day => weekdays[day]).join(' ')} · ${job.time} น.`);
+        addCell(job.profile_name || 'ไม่พบ Profile', 'ใช้ PPLoadingDate Config');
+        addCell(job.next_at ? `${jobDate.format(job.next_at * 1000)} น.` : 'ปิดใช้งาน');
+        addCell(lastStatus || 'ยังไม่มีผล', last);
+        const edit = document.createElement('button');
+        edit.type = 'button';
+        edit.className = 'button secondary miro-job-edit';
+        edit.textContent = 'แก้ไข';
+        edit.setAttribute('aria-label', `แก้ไข Job ${job.name}`);
+        edit.addEventListener('click', () => {
+          select.value = job.id;
+          loadPploadingdateJob();
+          pploadingdateJobForm.elements.time.focus();
+        });
+        row.insertCell().append(edit);
+        return row;
+      });
+      pploadingdateJobTable.querySelector('tbody').replaceChildren(...rows);
+      pploadingdateJobTable.hidden = !updated.length;
+    }
+
+    async function refreshPploadingdateJobs() {
+      const dialog = document.getElementById('jobs-dialog');
+      if (savingPploadingdateJob || !dialog.open || document.getElementById('jobs-program').value !== 'pploadingdate') return;
+      try {
+        const data = await api('/api/pploadingdate/schedules');
+        if (!savingPploadingdateJob) renderPploadingdateJobs(data.jobs || []);
+      } catch (error) { setPploadingdateNotice(pploadingdateJobForm.querySelector('.form-notice'), error.message, true); }
+    }
+
+    pploadingdateJobForm.elements.id.addEventListener('change', loadPploadingdateJob);
+    window.addEventListener('pploadingdate-jobs-refresh', refreshPploadingdateJobs);
+    setInterval(refreshPploadingdateJobs, 10000);
+    pploadingdateJobForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (savingPploadingdateJob || !pploadingdateJobForm.reportValidity()) return;
+      const data = Object.fromEntries(new FormData(pploadingdateJobForm));
+      data.days = [...pploadingdateJobForm.querySelectorAll('[name="days"]:checked')].map(input => Number(input.value));
+      data.enabled = pploadingdateJobForm.elements.enabled.checked;
+      if (!data.days.length) { setPploadingdateNotice(pploadingdateJobForm.querySelector('.form-notice'), 'เลือกอย่างน้อยหนึ่งวัน', true); return; }
+      savingPploadingdateJob = true;
+      event.submitter.disabled = true;
+      try {
+        const saved = await api('/api/pploadingdate/schedules', {
+          method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data),
+        });
+        renderPploadingdateJobs(saved.jobs || [], saved.id);
+        setPploadingdateNotice(pploadingdateJobForm.querySelector('.form-notice'),
+          data.enabled ? 'เปิด PP Loading Date Job ตามเวลาที่เลือกแล้ว' : 'บันทึก Job แล้ว · ปิดใช้งานอยู่');
+      } catch (error) { setPploadingdateNotice(pploadingdateJobForm.querySelector('.form-notice'), error.message, true); }
+      finally { savingPploadingdateJob = false; event.submitter.disabled = false; }
+    });
+
+    pploadingdateDisableJob.addEventListener('click', async () => {
+      if (savingPploadingdateJob || !pploadingdateJobForm.elements.id.value) return;
+      savingPploadingdateJob = true;
+      pploadingdateDisableJob.disabled = true;
+      const selected = pploadingdateJobForm.elements.id.value;
+      try {
+        const data = await api(`/api/pploadingdate/schedules/${selected}/disable`, {method: 'POST'});
+        renderPploadingdateJobs(data.jobs || [], selected);
+        setPploadingdateNotice(pploadingdateJobForm.querySelector('.form-notice'), 'หยุดเพิ่มไฟล์ตามเวลาแล้ว · งานที่อยู่ในคิวยังทำต่อได้');
+      } catch (error) { setPploadingdateNotice(pploadingdateJobForm.querySelector('.form-notice'), error.message, true); }
+      finally { savingPploadingdateJob = false; pploadingdateDisableJob.disabled = false; }
+    });
+
+    function refreshPploadingdateSapProfiles(profiles, selectedProfile = sapProfileSelect.value) {
+      sapProfileSelect.replaceChildren();
+      const chooseProfile = document.createElement('option');
+      chooseProfile.value = '';
+      chooseProfile.textContent = 'เลือก SAP Profile';
+      chooseProfile.disabled = true;
+      sapProfileSelect.append(chooseProfile);
+      for (const profile of profiles || []) {
+        const option = document.createElement('option');
+        option.value = profile.id;
+        option.textContent = profile.display_name + ' · ' + profile.environment + '/' + profile.client
+          + (profile.ready ? '' : ' · ตั้งค่าใน SAP Config ก่อน');
+        option.disabled = !profile.ready;
+        sapProfileSelect.append(option);
+      }
+      sapProfileSelect.value = selectedProfile || '';
+    }
+
+    async function loadPploadingdateConfig() {
+      try {
+        const config = await api('/api/pploadingdate/config');
+        pploadingdateConfig = config;
+        updatePploadingdateJobConfig();
+        refreshPploadingdateSapProfiles(config.sap_profiles, config.sap_profile_id);
+        for (const name of ['source_folder', 'success_folder', 'webapp_url', 'webapp_username']) {
+          pploadingdateForm.elements.namedItem(name).value = config[name] || '';
+        }
+        pploadingdateForm.elements.namedItem('password').value = '';
+        pploadingdateForm.elements.namedItem('clear_password').checked = false;
+        const webhookField = pploadingdateForm.elements.namedItem('webhook_url');
+        webhookField.value = '';
+        webhookField.placeholder = config.teams_configured ? 'บันทึกแล้ว · เว้นว่างเพื่อใช้ค่าเดิม' : 'วาง Webhook จาก Teams Workflows';
+        pploadingdateForm.elements.namedItem('clear_webhook').checked = false;
+        setPploadingdateNotice(configNotice, !config.sap_profiles?.some(profile => profile.ready)
+          ? 'ไม่พบ SAP Profile ที่พร้อมใช้ ไปตั้งค่า SAP Profile และรหัสผ่านใน SAP Config ก่อน'
+          : !config.has_password ? 'กรุณาบันทึก Webapp Username และรหัสผ่านก่อนเพิ่มงาน'
+            : config.sap_profile_id ? 'เลือก SAP Profile นี้สำหรับทำ CO02, ZPPPN002 และ Save SAP' : 'เลือก SAP Profile แล้วกดบันทึก Config');
+      } catch (error) {
+        setPploadingdateNotice(configNotice, error.message, true);
+      }
+      updatePploadingdateButtons();
+    }
+
+    async function loadPploadingdateFiles() {
+      loadingFiles = true;
+      setPploadingdateNotice(filesNotice, '');
+      filesSummary.textContent = 'กำลังอ่านรายการไฟล์…';
+      updatePploadingdateButtons();
+      try {
+        const result = await api('/api/pploadingdate/files');
+        pploadingdateFiles = result.files || [];
+        filesBody.replaceChildren();
+        for (const file of pploadingdateFiles) {
+          const row = document.createElement('tr');
+          const name = document.createElement('td');
+          const size = document.createElement('td');
+          const modified = document.createElement('td');
+          name.textContent = file.filename;
+          size.textContent = Number(file.size).toLocaleString() + ' B';
+          modified.textContent = file.modified_at ? new Date(file.modified_at).toLocaleString() : '—';
+          row.append(name, size, modified);
+          filesBody.append(row);
+        }
+        filesTable.hidden = !pploadingdateFiles.length;
+        filesEmpty.hidden = pploadingdateFiles.length > 0;
+        filesSummary.textContent = pploadingdateFiles.length
+          ? 'พบ ' + pploadingdateFiles.length + ' ไฟล์ .xlsx · เข้าคิวเรียงตามวันที่แก้ไขไฟล์ จากเก่าไปใหม่'
+          : 'ยังไม่พบไฟล์ .xlsx ใน Source Folder';
+      } catch (error) {
+        pploadingdateFiles = [];
+        filesTable.hidden = true;
+        filesEmpty.hidden = true;
+        filesSummary.textContent = 'อ่านรายการไฟล์ไม่สำเร็จ';
+        setPploadingdateNotice(filesNotice, error.message, true);
+      } finally {
+        loadingFiles = false;
+        updatePploadingdateButtons();
+      }
+    }
+
+    pploadingdateForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (savingConfig) return;
+      savingConfig = true;
+      updatePploadingdateButtons();
+      setPploadingdateNotice(configNotice, 'กำลังบันทึก Config…');
+      const body = Object.fromEntries(new FormData(pploadingdateForm).entries());
+      body.clear_password = pploadingdateForm.elements.namedItem('clear_password').checked;
+      body.clear_webhook = pploadingdateForm.elements.namedItem('clear_webhook').checked;
+      try {
+        const saved = await api('/api/pploadingdate/config', {
+          method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
+        });
+        pploadingdateConfig = saved;
+        updatePploadingdateJobConfig();
+        pploadingdateForm.elements.namedItem('password').value = '';
+        pploadingdateForm.elements.namedItem('clear_password').checked = false;
+        const webhookField = pploadingdateForm.elements.namedItem('webhook_url');
+        webhookField.value = '';
+        webhookField.placeholder = saved.teams_configured ? 'บันทึกแล้ว · เว้นว่างเพื่อใช้ค่าเดิม' : 'วาง Webhook จาก Teams Workflows';
+        pploadingdateForm.elements.namedItem('clear_webhook').checked = false;
+        const configMessage = saved.has_password
+          ? 'บันทึก Config แล้ว · SAP Profile พร้อมทำ CO02, ZPPPN002 และ Save SAP'
+          : 'บันทึก Config แล้ว กรุณาบันทึกรหัสผ่าน Webapp ก่อนเพิ่มงาน';
+        setPploadingdateNotice(configNotice, configMessage + (saved.teams_configured
+          ? ' · Teams Webhook พร้อมใช้งาน' : ' · ยังไม่ได้ตั้งค่า Teams Webhook'));
+      } catch (error) {
+        setPploadingdateNotice(configNotice, error.message, true);
+      } finally {
+        savingConfig = false;
+        updatePploadingdateButtons();
+        await loadPploadingdateFiles();
+      }
+    });
+
+    sapProfileSelect.addEventListener('change', updatePploadingdateButtons);
+    window.addEventListener('sap-profiles-updated', event => {
+      if (!pploadingdateConfig) return;
+      pploadingdateConfig.sap_profiles = event.detail;
+      refreshPploadingdateSapProfiles(event.detail, sapProfileSelect.value);
+      updatePploadingdateButtons();
+    });
+
+    refreshFilesButton.addEventListener('click', loadPploadingdateFiles);
+    enqueueFilesButton.addEventListener('click', async () => {
+      if (submittingFiles || !pploadingdateFiles.length) return;
+      submittingFiles = true;
+      setPploadingdateNotice(filesNotice, 'กำลังเพิ่มไฟล์เข้าคิว…');
+      updatePploadingdateButtons();
+      try {
+        const result = await api('/api/tasks/pploadingdate/import', {method: 'POST'});
+        (result.tasks || []).forEach(upsertCard);
+        updateList('pploadingdate');
+        const added = (result.tasks || []).length;
+        const existing = (result.already_queued || []).length;
+        let message = added ? 'เพิ่ม ' + added + ' ไฟล์เข้าคิวแล้ว' : 'ไม่มีไฟล์ใหม่ที่ต้องเพิ่มเข้าคิว';
+        if (existing) message += ' · ' + existing + ' ไฟล์มีงานในระบบอยู่แล้ว';
+        if (result.errors?.length) message += ' · มี ' + result.errors.length + ' ไฟล์ที่ยังไม่พร้อม';
+        setPploadingdateNotice(filesNotice, message, Boolean(result.errors?.length));
+        await refresh();
+        await loadPploadingdateFiles();
+      } catch (error) {
+        setPploadingdateNotice(filesNotice, error.message, true);
+      } finally {
+        submittingFiles = false;
+        updatePploadingdateButtons();
+      }
+    });
+
+    loadPploadingdateConfig();
+    loadPploadingdateFiles();
   }
 
   function connect() {
