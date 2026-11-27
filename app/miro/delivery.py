@@ -4,7 +4,7 @@ import json
 import re
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 def _web_url(value):
@@ -63,6 +63,33 @@ def result_url(request_id, share_key):
     return f'/api/tasks/{request_id}/download/result?key={share_key}'
 
 
+def validate_sharepoint_output(value):
+    try:
+        url = _web_url(value)
+        if (url.scheme != 'https' or url.port not in (None, 443)
+                or not re.fullmatch(r'[a-z0-9][a-z0-9-]*\.sharepoint\.com', url.hostname)):
+            raise ValueError
+        path = unquote(url.path, errors='strict')
+        if path.lower().endswith('/forms/allitems.aspx'):
+            folders = parse_qs(url.query, errors='strict').get('id', [])
+            if len(folders) != 1:
+                raise ValueError
+            path = folders[0]
+        elif path.startswith('/:f:/r/'):
+            path = path.removeprefix('/:f:/r')
+        path = path.rstrip('/')
+        parts = path[1:].split('/')
+        if (not path.startswith('/') or path.startswith('/:') or len(parts) < 2
+                or any(part in ('', '.', '..') for part in parts)
+                or any(part.lower() == '_layouts' for part in parts)
+                or re.search(r'[\x00-\x1f\x7f\\]', path)
+                or path.lower().endswith(('.aspx', '.xlsx'))):
+            raise ValueError
+    except ValueError:
+        raise ValueError('ใช้ URL HTTPS ของโฟลเดอร์ Output บน SharePoint จากแถบที่อยู่ของเบราว์เซอร์') from None
+    return f'https://{url.hostname}/{"/".join(quote(part, safe="") for part in parts)}'
+
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *_args, **_kwargs):
         return None
@@ -73,12 +100,20 @@ def send_result(run):
         webhook = validate_webhook(unprotect_webhook(run['protected_webhook']))
     except ValueError:
         return 'failed', 'TEAMS_CONFIG_INVALID'
+    folder = Path(run.get('copy_directory') or run['request_id']).name
+    sharepoint = run.get('intent', {}).get('sharepoint_output_url')
     try:
-        download_url = validate_web_origin(run['result_web_origin']) + result_url(run['request_id'], run['share_key'])
+        if sharepoint:
+            download_url = f'{validate_sharepoint_output(sharepoint)}/{quote(folder, safe="")}/STOInvoice.xlsx?web=1'
+            link_label = 'ลิงก์ไฟล์บน SharePoint'
+            button_title = 'เปิด STOInvoice.xlsx บน SharePoint'
+        else:
+            download_url = validate_web_origin(run['result_web_origin']) + result_url(run['request_id'], run['share_key'])
+            link_label = 'ลิงก์ดาวน์โหลดโดยตรง'
+            button_title = 'ดาวน์โหลด STOInvoice.xlsx'
     except ValueError:
         return 'failed', 'TEAMS_WEB_ORIGIN_INVALID'
     title = 'MIRO · สรุปผล Post' if run.get('post_requested') else 'MIRO Dev · สรุปผลการทดสอบ'
-    folder = Path(run.get('copy_directory') or run['request_id']).name
     payload = {
         'type': 'message',
         'attachments': [{
@@ -93,10 +128,10 @@ def send_result(run):
                     {'type': 'TextBlock', 'text': f'Pass {run["passed"]} | Error {run["errors"]} | Skip {run["skipped"]}',
                      'wrap': True},
                     {'type': 'TextBlock', 'text': f'โฟลเดอร์ผลลัพธ์ {folder}', 'wrap': True},
-                    {'type': 'TextBlock', 'text': 'ลิงก์ดาวน์โหลดโดยตรง', 'weight': 'Bolder', 'wrap': True},
+                    {'type': 'TextBlock', 'text': link_label, 'weight': 'Bolder', 'wrap': True},
                     {'type': 'TextBlock', 'text': download_url, 'wrap': True, 'spacing': 'Small', 'size': 'Small'},
                 ],
-                'actions': [{'type': 'Action.OpenUrl', 'title': 'ดาวน์โหลด STOInvoice.xlsx', 'url': download_url}],
+                'actions': [{'type': 'Action.OpenUrl', 'title': button_title, 'url': download_url}],
             },
         }],
     }

@@ -8,7 +8,13 @@
   const activeStates = new Set(['queued', 'running', 'stopping']);
   formats.zp02 = 'ZP02 – Customer / Your Reference / Material · VK11';
   formats.zpd6 = 'ZPD6 – Customer / Your Reference · VK11';
+  formats.zpda = 'ZPDA – Customer / Material · VK11';
+  formats.zpl3_material = 'ZPL3 – Material · VK11';
+  formats.zpdi = 'ZPDI – Price Grp / Cust.Group / Prd.Type / Prd.Cat / Emission / Color.Grp · VK11';
   formats.zpl1 = 'ZPL1 – HPL-Prd.Type / Plate / Thickness / Width(Ft) / Length(Ft) / ColorGrp · VK11';
+  formats.zpl1_mfb = 'ZPL1 – Prd.Type / Prd.Cat / Emission / Thickness / W.(FT) / L.(FT) / Col.Grp · VK11';
+  formats.zpl3 = 'ZPL3 – HPL-Cust / Your Ref. / Prd.Type / Plate / Thick / W / L / ColGrp / SPC · VK11';
+  formats.zpl3_mfb = 'ZPL3 – Cust / Your Ref. / Prd.Type / Prd.Cat / Emis / Thick / W. / L. / Col.Grp / SPC · VK11';
   formats.miro_simulate = 'MIRO · Simulate';
   formats.miro_post = 'MIRO · Post';
   const miroForm = document.getElementById('form-miro');
@@ -203,12 +209,31 @@
         const selected = form.elements.format_name.selectedOptions[0];
         const zpd6 = selected.value === 'zpd6';
         const zpl1 = selected.value === 'zpl1';
-        const pricingFormat = zpl1 ? 'zpl1' : zpd6 ? 'zpd6' : 'zp02';
-        document.getElementById('pricing-file-label').textContent = pricingFormat.toUpperCase() + ' Excel';
+        const zpl3 = selected.value === 'zpl3';
+        const mfb = selected.value === 'zpl3_mfb';
+        const zpl1mfb = selected.value === 'zpl1_mfb';
+        const zpdi = selected.value === 'zpdi';
+        const zpda = selected.value === 'zpda';
+        const material = selected.value === 'zpl3_material';
+        const pricingFormat = material ? 'zpl3_material' : zpda ? 'zpda' : zpdi ? 'zpdi' : zpl1mfb ? 'zpl1_mfb' : mfb ? 'zpl3_mfb' : zpl3 ? 'zpl3' : zpl1 ? 'zpl1' : zpd6 ? 'zpd6' : 'zp02';
+        const pricingLabel = material ? 'ZPL3 Material' : zpl1mfb ? 'ZPL1 MFB' : mfb ? 'ZPL3 MFB' : pricingFormat.toUpperCase();
+        document.getElementById('pricing-file-label').textContent = pricingLabel + ' Excel';
         const template = document.getElementById('pricing-template-download');
         template.href = '/api/templates/' + pricingFormat;
-        template.textContent = '↓ ดาวน์โหลด Template · ' + pricingFormat.toUpperCase();
-        document.getElementById('pricing-layout-guide').textContent = zpl1
+        template.textContent = '↓ ดาวน์โหลด Template · ' + pricingLabel;
+        document.getElementById('pricing-layout-guide').textContent = material
+          ? 'ชีต ZPL3-material · ข้อมูลเริ่ม A2 · Material / Amount / วันที่จำเป็น · THB / 1 PC · ไม่ใช้ Customer/Ref'
+          : zpda
+          ? 'ชีต ZPDA · Customer B4 จำเป็น · ไม่ใช้ Agent · ข้อมูลเริ่มแถว 11 · Amount 5 = ส่วนลด 5% (SAP ใส่เครื่องหมายลบให้)'
+          : zpdi
+          ? 'ชีต ZPDI · คีย์ 6 ช่อง · ข้อมูลเริ่มแถว 11 · Amount 30 = ส่วนลด 30% (SAP ใส่เครื่องหมายลบให้)'
+          : zpl1mfb
+          ? 'ชีต ZPL1 · คีย์ 7 ช่อง · THB / 1 PC · ไม่ใช้ Customer/Ref/Special · ข้อมูลเริ่มแถว 11'
+          : mfb
+          ? 'Template ใหม่: Customer B1 / Ref B2 · ข้อมูลเริ่ม A4 · รองรับไฟล์เดิมที่เริ่ม F4 · Special เว้นว่างได้'
+          : zpl3
+          ? 'ชีต adjust HPL · Customer B1 / Ref B2 จำเป็น (ไฟล์เดิม G1/G2) · ข้อมูลเริ่ม A4 · PF Grade ว่างใช้ 0 · Special เว้นว่างได้ · THB / 1 PC'
+          : zpl1
           ? 'ชีต ZPL1 · คีย์ HPL 6 ช่อง · ราคา 1 PC · ข้อมูลเริ่มแถว 11'
           : zpd6
           ? 'ชีต ZPD6 - Cust - Ref · Customer ที่ B1 · Reference แต่ละแถว · amount เช่น 5 = 5% · ข้อมูลเริ่มแถว 4'
@@ -431,6 +456,7 @@
     function refreshMiroSettings(settings) {
       settingsForm.elements.source_folder.value = settings.source_folder;
       settingsForm.elements.destination_folder.value = settings.destination_folder;
+      settingsForm.elements.sharepoint_output_url.value = settings.sharepoint_output_url || '';
       settingsForm.elements.webhook_url.value = '';
       settingsForm.elements.webhook_url.placeholder = settings.teams_configured ? 'บันทึกแล้ว · เว้นว่างเพื่อใช้ค่าเดิม' : 'วาง Webhook จาก Teams Workflows';
       settingsForm.elements.clear_webhook.checked = false;
@@ -830,7 +856,7 @@
     element.classList.toggle('has-errors', task.state === 'completed' && task.error > 0);
     element.querySelector('.task-number').textContent = 'Task #' + task.seq;
     element.querySelector('.task-type').textContent = formats[task.format_name];
-    const identifierLabel = task.kind === 'pploadingdate' ? 'Production Order' : task.kind === 'miro' ? 'Billing Document' : task.format_name === 'info_record_flag' ? 'Info Rec.' : task.format_name === 'zpl1' ? 'HPL Key' : task.format_name === 'zpd6' ? 'Reference' : 'Material';
+    const identifierLabel = task.kind === 'pploadingdate' ? 'Production Order' : task.kind === 'miro' ? 'Billing Document' : task.format_name === 'info_record_flag' ? 'Info Rec.' : task.format_name === 'zpdi' ? 'Pricing Key' : ['zpl1_mfb', 'zpl3_mfb'].includes(task.format_name) ? 'MFB Key' : ['zpl1', 'zpl3'].includes(task.format_name) ? 'HPL Key' : task.format_name === 'zpd6' ? 'Reference' : 'Material';
     element.querySelector('.row-identifier-heading').textContent = identifierLabel;
     element.querySelector('.row-columns').textContent = 'Row · ' + identifierLabel + ' · Status';
     const flagSummary = element.querySelector('.task-flag-actions');

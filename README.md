@@ -256,6 +256,224 @@ halts the task and pauses the queue. Login failures and failures persisting resu
 also stop processing. ME12/MM02/BOM error policies are unchanged.
 Results use `_me15_result.xlsx`.
 
+### Sales Pricing — ZPDA Customer / Material (VK11)
+
+Select **ZPDA – Customer / Material** and download its template.
+Only the `ZPDA` sheet is read: `/nVK11` at B2, `ZPDA` at B3,
+Customer No. at B4 is required. Agent at B5 in old templates is ignored;
+new templates omit Agent.
+Row 10 contains `Material`, `Amount`, `Valid From`, `Valid To`; data starts
+at row 11. Codes should be text. Formulas and Excel errors are rejected;
+macros are never executed. Amount 5 means a 5% discount: enter a nonnegative
+number, and SAP supplies the minus sign and percentage calculation defaults.
+
+The runner selects the exact `Customer/Material` radio label, fills
+Customer, validates table pages, then saves once after checking all
+retained material/date keys, amounts, `%` units, calculation type A and headers.
+Missing materials are reported individually and removed in place; remaining
+rows continue without restarting entry. Other validation errors block the
+unsaved batch. Duplicate material keys must use separate tasks, including
+nonoverlapping dates, because QAS locks the key within one entry session.
+Known overlap dialogs use the existing authorised confirmation; uncertain
+Save outcomes require review and are never automatically replayed.
+Results download as `zpda_result.xlsx`; unchanged Success rows are skipped,
+Error rows can retry, and changing Customer invalidates the fingerprint.
+Old Success fingerprints from Customer/Agent/Material require review because
+the selected access key has changed.
+
+Verification: ZPDA tests cover input validation, templates, API/queue, 60-row
+sorted paging, missing-material recovery, Stop, readback checks, Save dialogs,
+result reupload and source preservation. Earlier QAS checks used the former
+Customer/Agent/Material combination; the Customer/Material change has not yet
+been tested live or saved to SAP.
+
+### Sales Pricing — ZPDI Price Group / Customer Group (VK11)
+
+Select **ZPDI – Price Grp / Cust.Group / Prd.Type / Prd.Cat / Emission / Color.Grp**.
+The runner selects the exact SAP radio label
+`Price Grp/Cust.Group/Prd.Type/Prd.Cat/Emission/Color.Grp`, independent of position.
+No Customer/Reference header, price-basis inputs or Material is used.
+
+Use the **ZPDI** sheet only. B2 is `/nVK11`, B3 is `ZPDI`; row 10 contains headers,
+and details start at row 11. Required columns: `Price_G`, `Cust_G`, `Pro_Type`,
+`Pro_Cat`, `Emission`, `Color_G`, `Amount`, `Valid_From`, `Valid_To`.
+All six key fields are required; codes preserve leading zeros. Amount is a finite
+discount magnitude >= 0: **30 means a 30% discount**, not THB and not Excel's
+percentage formatting. Do not enter a minus sign. QAS applies the discount sign
+automatically (`30.000-`), unit `%` and Calculation Type `A`. The runner follows
+the supplied macro and does not force currency, price basis or Calculation Type.
+After Enter it verifies the negative discount, `%` and `A` before Save; mismatches
+stop the unsaved batch. Formulas/errors are rejected; use Paste Values.
+
+Download Template includes the Data and guidance sheets. Blank rows are skipped;
+invalid/partial rows are reported. The complete six-field key plus dates is
+checked after SAP sorting and paging. Overlapping input periods are rejected.
+Repeated keys with separate periods must also use separate tasks: QAS locks a
+key already being processed within a batch. Shared final Save, recognised overlap
+replacement, Stop and review/reupload policies apply. Result files are
+`zpdi_result.xlsx` and task details display Pricing Key. Existing format mappings
+and fingerprints remain compatible.
+
+Verification covers template/API, invalid cells, six-key/date corruption,
+leading-zero codes, real-workbook roundtrip, 60-row simulated sorting/paging,
+Stop/error/Save guards and amount/sign/unit/Calculation Type mismatch checks.
+An isolated QAS session entered and read back all 20 original rows and 30 reversed
+unique combinations over multiple pages (15 visible rows). Stop, oversized Price
+Group and repeated-key locking were also checked. Save was prohibited; unsaved
+data was discarded, the test session closed and the original file hash unchanged.
+The live Save/overlap path is covered by simulated SAP tests, not actual writes.
+
+### Sales Pricing — ZPL1 Product / Category keys (VK11)
+
+Select **ZPL1 – Prd.Type / Prd.Cat / Emission / Thickness / W.(FT) / L.(FT) / Col.Grp**.
+The internal format is `zpl1_mfb`; SAP condition type is ZPL1. The exact radio label
+is `Prd.Type/Prd.Cat/Emission/Thickness/W.(FT)/L.(FT)/Col.Grp`.
+This combination has no Customer/Ref or Special fields.
+
+Use the `ZPL1` sheet only, with `/nVK11` in B2, `ZPL1` in B3, headers on row 10
+and data starting on row 11. Required columns are `PROD_TYPE`, `PROD_CAT`,
+`EMISSION`, `THICKNESS`, `WIDTH_FT`, `LENGTH_FT`, `COLORGRP`, `AMOUNT`,
+`Valid_From`, `Valid_To`. All seven key fields are required. Width and Length are
+positive numbers, Amount is >= 0, and the price basis is fixed at **THB / 1 PC**
+as in the supplied complete macro. Formulas/errors are rejected; use Paste Values.
+The incomplete `UpPriceList` macro's disabled loop and numeric radio position
+are not used. Download Template generates the same input layout.
+
+Input overlaps are rejected per all seven key fields. Repeated keys with separate
+validity periods must also be split into separate tasks: QAS locks a key already
+being processed in the batch. The provided source has conflicting pairs 34/42 and
+39/43 with different prices and identical keys/dates; it is rejected as supplied.
+Choose the intended price and remove the conflicting row before uploading.
+No source rows are automatically replaced or silently deduplicated.
+
+The shared runner handles paging, sorting/key-date verification, Stop, final
+single Save and result reupload. Only this new format resolves the currency
+column as either `ctxtKONP-KONWA[11,row]` or `txtKONP-KONWA[11,row]`, both seen
+in QAS. Outputs are `zpl1_mfb_result.xlsx` and task details display MFB Key.
+Existing formats keep their mappings and fingerprint formats.
+
+Verification includes input validation, API/template, duplicate prices,
+leading-zero codes, 60-row simulated sorting/paging, currency variants, key/date
+corruption, Stop, save-confirmation guards, process output and result reupload.
+In an isolated QAS session, 31 nonconflicting source rows and their reversed order
+were entered and read back. Stop, oversized Color Group and repeated-key locking
+were also checked. No Save commands were issued; the original workbook hash
+remained unchanged, unsaved data was discarded and the test session closed.
+
+### Sales Pricing — ZPL3 Material (VK11)
+
+Select **ZPL3 – Material** and download its template. Internal format
+`zpl3_material` uses SAP condition ZPL3 and selects the exact radio label
+`Material`, with no Customer, Reference or Agent header. This is separate
+from both existing ZPL3 HPL/MFB formats.
+
+The `ZPL3-material` sheet has headers on row 1 and data from row 2. Excel copy
+suffixes such as `ZPL3-material (2)` are accepted when there is exactly one
+matching sheet. Required columns are Material, Amount, Valid From and Valid To;
+Unit (or Currency), Per and UoM default to THB / 1 / PC when blank. Conflicting
+units or calculation types are rejected. Legacy Status, Description and row
+numbers are ignored; only Upload Status/Message/Fingerprint hold run results.
+Nonblank proc.stat/scale are rejected because this script does not upload them.
+Formulas/errors are rejected; use Paste Values. Encrypted/IRM/OLE inputs still
+require an ordinary readable XLSX, for example by pasting permitted values into
+the downloaded template; this feature does not change global file protection
+handling or modify the source workbook.
+
+The shared runner fills all retained rows across table pages, verifies material,
+dates, amount, THB / 1 PC and calculation C, then saves once. Missing materials
+are removed in place with individual errors; other validation failures stop the
+unsaved batch. Duplicate material keys must be split into separate tasks even
+for nonoverlapping dates, matching the QAS key lock. Existing overlap confirmation,
+Stop, review for uncertain Save results, Success skipping and Error retry apply.
+The output is `zpl3_material_result.xlsx`.
+
+Tests cover reader validation, original header positions, compact templates,
+100 unsorted rows over multiple pages, missing materials, result reupload,
+Stop, overlap/unknown dialogs, API and queue integration. Isolated QAS checks
+passed all 83 supplied records, reversed order, an inserted nonexistent material,
+Stop and the repeated-key lock. Live checks issued zero Save commands and discarded
+all entries; actual business persistence was tested only with simulated SAP.
+
+### Sales Pricing — ZPL3 MFB Customer / Reference keys (VK11)
+
+Select **ZPL3 – Cust / Your Ref. / Prd.Type / Prd.Cat / Emis / Thick / W. / L. / Col.Grp / SPC**.
+Its internal format is `zpl3_mfb`; the SAP condition type remains **ZPL3**.
+The exact radio label is
+`Cust/Your Ref./Prd.Type/Prd.Cat/Emis/Thick/W./L./Col.Grp/SPC`.
+
+Only **`adjust MFB`** is consumed. New download templates start at column A,
+with Customer at B1 and Ref at B2. Original F:X files with headers at F1:G2
+remain supported. Customer and Ref are required and
+are explicitly written and read back in SAP. Headers are on row 3, data starts
+at row 4. F:L contains SAP Product Type, Product Category, Emission, Thickness,
+Width, Length and Color Group; P is optional Special. Q is Amount; R/S/T use
+THB / 1 / PC (or blank defaults). U accepts C/blank. W/X contain validity dates.
+The template uses these same cells and accepts SAP codes directly, without lookup
+formulas. Customer/Ref and codes preserve leading zeros.
+
+Saved formula results, result reupload and final batch Save reuse the HPL pricing
+flow. Recalculate and Save formula-based inputs in Excel before uploading.
+The original MFB workbook has trailing VLOOKUP error scaffolding: rows are skipped
+only when helper A:D, price Q and Special P are blank and F:I contain blanks or unresolved
+lookup formulas. A helper input, Special, an entered price or a resolved key prevents that
+skip; invalid/partial records are then reported normally. Other tabs are not
+used to evaluate formulas. The original workbook is never changed.
+
+Keys include all eight MFB fields (including blank/nonblank Special). Duplicate
+keys are rejected before queueing, including nonoverlapping periods: QAS returns
+"Condition record with same key is already being processed" within a batch.
+Use separate tasks for separate periods of one key. Outputs download as
+`zpl3_mfb_result.xlsx` and cards show MFB Key. Existing pricing formats, their
+fingerprints and their key combinations retain their behavior.
+
+Verification covers the original nine populated rows, cached formulas and
+unfilled scaffolding, Special, header readback, eight-field key corruption,
+multi-page sorting, Stop, errors, result reupload and API/template integration.
+An isolated QAS session verified the original nine rows and 27 reversed rows with
+unique composite keys. Repeated-key locking was reproduced and is now checked
+before queueing. Stop and oversized Special were also checked. No live Save was
+issued; unsaved inputs were discarded, the test session closed, and the source
+hash stayed unchanged. Save/unknown-dialog handling uses simulated SAP tests.
+
+### Sales Pricing — ZPL3 HPL keys (VK11)
+
+Select **ZPL3 – HPL-Cust / Your Ref. / Prd.Type / Plate / Thick / W / L / ColGrp / SPC**.
+The runner selects the exact radio label
+`HPL-Cust/Your Ref./Prd.Type/Plate/Thick/W/L/ColGrp/SPC`.
+The input sheet is **`adjust HPL` only**: headers on row 3, data from row 4.
+New templates start at column A with adjacent columns, Customer at B1 and
+Ref at B2 (both required). Original F:X files use Customer at G1 and Ref at
+G2; their A:D helper area is ignored. Existing compact templates must have
+Customer/Ref added or be replaced with a fresh download.
+
+Inputs are Product Type (F), Plate (H), Thickness (I), Width (J), Length (K),
+Color Group (L), Amount (Q), Valid From (W), Valid To (X). Codes preserve leading
+zeros. R/S/T accept THB / 1 / PC or blanks (the same defaults as the macro).
+Calculation Type in U accepts C or blank. PF Grade (G in original files) is
+part of this SAP screen and defaults to 0 when blank; Special (P in original
+files) is now supported and may be blank. The compact template names both
+columns and accepts SAP codes directly without lookup/helper sheets.
+
+For the original formula-based workbook, recalculate and save in Excel before
+uploading. The reader uses saved formula results on `adjust HPL`; it never runs
+macros or evaluates lookup sheets. Missing formula results or Excel errors are
+rejected. Cached results can be stale if the workbook was not recalculated.
+Results export the consumed formula cells as values in `zpl3_result.xlsx` so
+reupload does not depend on formula caches. The original workbook is not edited.
+
+ZPL3 uses its own field mapping, including PF Grade at SAP column 1, Special
+at 10, Amount at 11 and dates at 17/18. It verifies all eight HPL key fields
+and dates before the shared final Save. ZPL1 retains its original combination
+and mapping. Validity overlaps are checked per complete HPL key. Stop,
+recognised overlap replacement, reupload and review handling follow the existing
+pricing process. Old Success fingerprints require review because the access
+key changed; PF Grade and Special are included in the new fingerprint.
+
+The new field mapping was inspected in an isolated QAS session without entering
+or saving data rows. Existing test fixtures were updated for Customer/Ref,
+PF Grade and Special. Tests and live data-entry validation have not been run
+for this combination change; previous live checks used the former combination.
+
 ### Sales Pricing — ZPL1 HPL Price List (VK11)
 
 Select **ZPL1 – HPL-Prd.Type / Plate / Thickness / Width(Ft) / Length(Ft) / ColorGrp** and download its template, or upload the original
