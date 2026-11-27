@@ -15,8 +15,11 @@
   formats.zpl1_mfb = 'ZPL1 – Prd.Type / Prd.Cat / Emission / Thickness / W.(FT) / L.(FT) / Col.Grp · VK11';
   formats.zpl3 = 'ZPL3 – HPL-Cust / Your Ref. / Prd.Type / Plate / Thick / W / L / ColGrp / SPC · VK11';
   formats.zpl3_mfb = 'ZPL3 – Cust / Your Ref. / Prd.Type / Prd.Cat / Emis / Thick / W. / L. / Col.Grp / SPC · VK11';
-  const kinds = ['mm02', 'bom', 'pricing'];
-  const tabHashes = {mm02: '#updates', bom: '#bom', pricing: '#pricing'};
+  formats.miro_simulate = 'MIRO · Simulate';
+  formats.miro_post = 'MIRO · Post';
+  const miroForm = document.getElementById('form-miro');
+  const kinds = miroForm ? ['mm02', 'bom', 'pricing', 'miro'] : ['mm02', 'bom', 'pricing'];
+  const tabHashes = {mm02: '#updates', bom: '#bom', pricing: '#pricing', miro: '#miro'};
   const cards = Object.fromEntries(kinds.map(kind => [kind, new Map()]));
   const historyCursor = Object.fromEntries(kinds.map(kind => [kind, null]));
   const historyLoaded = Object.fromEntries(kinds.map(kind => [kind, false]));
@@ -356,9 +359,286 @@
     });
   });
 
+  if (miroForm) {
+    const settingsForm = document.getElementById('miro-settings-form');
+    const profileForm = document.getElementById('miro-profile-form');
+    const jobForm = document.getElementById('miro-job-form');
+    const jobDetails = jobForm.closest('details');
+    const jobTable = document.getElementById('miro-job-table');
+    const disableJob = document.getElementById('miro-disable-job');
+    const addButton = miroForm.querySelector('.add-button');
+    const runProfile = miroForm.elements.profile_id;
+    const editProfile = profileForm.elements.id;
+    let profiles = [];
+    let jobs = [];
+    let sourceConfigured = false;
+    let submittingMiro = false;
+    let miroRequestKey = null;
+    let savingJob = false;
+
+    const jsonOptions = (method, value) => ({method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(value)});
+    const setMiroButton = () => { addButton.disabled = submittingMiro || !sourceConfigured || !runProfile.value; };
+
+
+    function updateInvoiceLimit(form) {
+      const {invoice_scope: scope, row_limit: limit} = form.elements;
+      limit.disabled = scope.value === 'all';
+      limit.closest('label').hidden = limit.disabled;
+    }
+
+    function miroRunData(form) {
+      const {invoice_scope: scope, row_limit: limit, ...data} = Object.fromEntries(new FormData(form));
+      data.row_limit = scope === 'all' ? null : Number(limit);
+      return data;
+    }
+
+    const describeInvoiceScope = limit => limit === null ? 'สำหรับใบที่ยังไม่มีผลทั้งหมดในไฟล์' : `สูงสุด ${limit} ใบ`;
+    for (const form of [miroForm, jobForm]) {
+      form.elements.invoice_scope.addEventListener('change', () => updateInvoiceLimit(form));
+      updateInvoiceLimit(form);
+    }
+
+    function refreshMiroSettings(settings) {
+      settingsForm.elements.source_folder.value = settings.source_folder;
+      settingsForm.elements.destination_folder.value = settings.destination_folder;
+      settingsForm.elements.sharepoint_output_url.value = settings.sharepoint_output_url || '';
+      settingsForm.elements.webhook_url.value = '';
+      settingsForm.elements.webhook_url.placeholder = settings.teams_configured ? 'บันทึกแล้ว · เว้นว่างเพื่อใช้ค่าเดิม' : 'วาง Webhook จาก Teams Workflows';
+      settingsForm.elements.clear_webhook.checked = false;
+      sourceConfigured = Boolean(settings.source_folder && settings.destination_folder);
+      document.getElementById('miro-source-display').textContent = sourceConfigured
+        ? settings.source_folder + '\\STOInvoice.xlsx' : 'บันทึกโฟลเดอร์ใน MIRO Config ก่อนเพิ่มเข้าคิว';
+      setMiroButton();
+    }
+
+    function loadMiroProfile() {
+      const profile = profiles.find(item => item.id === editProfile.value);
+      for (const name of ['display_name', 'sap_logon_path', 'connection_name', 'environment', 'client', 'username', 'language', 'credential_mode']) {
+        profileForm.elements[name].value = profile?.[name] ?? ({environment: 'PRD', client: '240', language: 'EN', credential_mode: 'windows_credential_manager'}[name] || '');
+      }
+      profileForm.elements.password.value = '';
+      profileForm.elements.password.disabled = profileForm.elements.credential_mode.value === 'prompt_each_run';
+    }
+
+    function refreshMiroProfiles(items, selected) {
+      profiles = items;
+      const current = runProfile.value;
+      runProfile.replaceChildren(new Option('เลือก SAP Profile', ''));
+      editProfile.replaceChildren(new Option('เพิ่ม SAP Profile ใหม่', ''));
+      for (const item of profiles) {
+        const label = `${item.display_name} · ${item.environment}/${item.client}`;
+        runProfile.add(new Option(label, item.id));
+        editProfile.add(new Option(label, item.id));
+      }
+      runProfile.value = selected || current || '';
+      editProfile.value = selected || '';
+      loadMiroProfile();
+      setMiroButton();
+      const jobProfile = jobForm.elements.profile_id;
+      const selectedJobProfile = jobProfile.value;
+      const schedulable = profiles.filter(item => item.credential_mode === 'windows_credential_manager');
+      jobProfile.replaceChildren(new Option('เลือก Profile ที่บันทึกรหัสผ่าน', ''), ...schedulable.map(item =>
+        new Option(`${item.display_name} · ${item.environment}/${item.client}`, item.id)));
+      jobProfile.value = selectedJobProfile;
+    }
+
+    editProfile.addEventListener('change', loadMiroProfile);
+    profileForm.elements.credential_mode.addEventListener('change', () => {
+      profileForm.elements.password.disabled = profileForm.elements.credential_mode.value === 'prompt_each_run';
+    });
+    miroForm.addEventListener('input', () => { miroRequestKey = null; setMiroButton(); });
+
+    settingsForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      const button = event.submitter;
+      button.disabled = true;
+      const data = Object.fromEntries(new FormData(settingsForm));
+      data.clear_webhook = settingsForm.elements.clear_webhook.checked;
+      try {
+        refreshMiroSettings(await api('/api/miro/config', jsonOptions('PUT', data)));
+        notice(settingsForm, 'บันทึก MIRO Config แล้ว');
+      } catch (error) { notice(settingsForm, error.message, true); }
+      finally { button.disabled = false; }
+    });
+
+    profileForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      const button = event.submitter;
+      button.disabled = true;
+      const data = Object.fromEntries(new FormData(profileForm));
+      try {
+        const profile = await api('/api/miro/profile', jsonOptions('PUT', data));
+        refreshMiroProfiles([...profiles.filter(item => item.id !== profile.id), profile], profile.id);
+        miroRequestKey = null;
+        notice(profileForm, 'บันทึก SAP Profile แล้ว');
+      } catch (error) {
+        profileForm.elements.password.value = '';
+        notice(profileForm, error.message, true);
+      } finally { button.disabled = false; }
+    });
+
+    miroForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (submittingMiro || addButton.disabled || !miroForm.reportValidity()) return;
+      const data = miroRunData(miroForm);
+      if (data.mode === 'miro_post') {
+        const label = runProfile.selectedOptions[0].textContent;
+        const scope = describeInvoiceScope(data.row_limit);
+        if (!window.confirm(`เพิ่มงาน Post เอกสารจริงใน ${label} ${scope} ใช่ไหม?\n\nเมื่อบันทึกผลครบตามที่เลือก โปรแกรมจะลบ STOInvoice.xlsx จาก Source Folder และเก็บสำเนาทั้งไฟล์ไว้ใน Destination Folder`)) return;
+        data.post_confirmed = true;
+      }
+      if (!miroRequestKey) {
+        const randomBytes = crypto.getRandomValues(new Uint8Array(16));
+        miroRequestKey = Array.from(randomBytes, byte => byte.toString(16).padStart(2, '0')).join('');
+      }
+      data.request_key = miroRequestKey;
+      submittingMiro = true;
+      setMiroButton();
+      try {
+        const body = await api('/api/tasks/miro', jsonOptions('POST', data));
+        miroRequestKey = null;
+        upsertCard(body.task);
+        updateList('miro');
+        notice(miroForm, 'เพิ่ม MIRO Task #' + body.task.seq + ' เข้าคิวแล้ว');
+        await refresh();
+      } catch (error) { notice(miroForm, error.message, true); }
+      finally { submittingMiro = false; setMiroButton(); }
+    });
+
+    api('/api/miro/config').then(({settings, profiles}) => {
+      refreshMiroSettings(settings);
+      refreshMiroProfiles(profiles);
+    }).catch(error => notice(miroForm, error.message, true));
+
+    const jobDate = new Intl.DateTimeFormat('th-TH', {
+      timeZone: 'Asia/Bangkok', dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23',
+    });
+    const weekdays = ['จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.', 'อา.'];
+
+    function loadJob() {
+      const saved = jobs.find(job => job.id === jobForm.elements.id.value);
+      jobForm.elements.name.value = saved?.name || '';
+      jobForm.elements.profile_id.value = saved?.profile_id || '';
+      jobForm.elements.time.value = saved?.time || '';
+      jobForm.elements.mode.value = saved?.mode || 'miro_simulate';
+      jobForm.elements.invoice_scope.value = saved?.row_limit === null ? 'all' : 'limited';
+      jobForm.elements.row_limit.value = saved?.row_limit ?? 3;
+      updateInvoiceLimit(jobForm);
+      jobForm.elements.enabled.checked = Boolean(saved?.enabled);
+      const days = new Set(saved?.days || [0, 1, 2, 3, 4]);
+      for (const input of jobForm.querySelectorAll('[name="days"]')) input.checked = days.has(Number(input.value));
+      disableJob.hidden = !saved?.enabled;
+    }
+
+    function addJobCell(row, title, detail) {
+      const cell = row.insertCell();
+      const primary = document.createElement('span');
+      primary.className = 'miro-job-primary';
+      primary.textContent = title;
+      cell.append(primary);
+      if (detail) {
+        const secondary = document.createElement('span');
+        secondary.className = 'miro-job-detail';
+        secondary.textContent = detail;
+        cell.append(secondary);
+      }
+    }
+
+    function showJobs(updated, selection) {
+      const select = jobForm.elements.id;
+      const current = selection ?? select.value;
+      const listChanged = JSON.stringify(jobs) !== JSON.stringify(updated);
+      if (JSON.stringify(jobs.map(({id, name}) => [id, name])) !== JSON.stringify(updated.map(({id, name}) => [id, name]))) {
+        select.replaceChildren(new Option('เพิ่ม MIRO Job ใหม่', ''), ...updated.map(job => new Option(job.name, job.id)));
+      } else if (!select.options.length) {
+        select.add(new Option('เพิ่ม MIRO Job ใหม่', ''));
+      }
+      jobs = updated;
+      select.value = current;
+      if (selection !== undefined) loadJob();
+      disableJob.hidden = !jobs.find(job => job.id === select.value)?.enabled;
+      if (!listChanged) return;
+
+      const rows = updated.map(job => {
+        const row = document.createElement('tr');
+        const lastStatus = {queued: 'เพิ่มเข้าคิวแล้ว', waiting: 'รอไฟล์หรือการตั้งค่า', missed: 'ข้ามรอบนี้', cancelled: 'หยุด Job'}[job.last_status];
+        const last = [job.last_slot ? jobDate.format(job.last_slot * 1000) : '',
+          job.last_task_seq ? 'Task #' + job.last_task_seq : '', job.last_detail].filter(Boolean).join(' · ');
+        const scope = job.row_limit === null ? 'ทั้งหมด' : `${job.row_limit} ใบ`;
+        addJobCell(row, job.name, `${job.days.map(day => weekdays[day]).join(' ')} · ${job.time} น.`);
+        addJobCell(row, job.profile_name || 'ไม่พบ Profile', `${job.mode === 'miro_post' ? 'Post เอกสารจริง' : 'Simulate'} · ${scope}`);
+        addJobCell(row, job.next_at ? `${jobDate.format(job.next_at * 1000)} น.` : 'ปิดใช้งาน');
+        addJobCell(row, lastStatus || 'ยังไม่มีผล', last);
+
+        const edit = document.createElement('button');
+        edit.type = 'button';
+        edit.className = 'button secondary miro-job-edit';
+        edit.textContent = 'แก้ไข';
+        edit.setAttribute('aria-label', `แก้ไข Job ${job.name}`);
+        edit.addEventListener('click', () => {
+          select.value = job.id;
+          loadJob();
+          jobForm.elements.time.focus();
+        });
+        row.insertCell().append(edit);
+        return row;
+      });
+      jobTable.querySelector('tbody').replaceChildren(...rows);
+      jobTable.hidden = !updated.length;
+    }
+
+    async function refreshJobs() {
+      if (savingJob || !jobDetails.open || document.getElementById('panel-miro').hidden) return;
+      try {
+        const data = await api('/api/miro/schedules');
+        if (!savingJob) showJobs(data.jobs);
+      } catch (error) { notice(jobForm, error.message, true); }
+    }
+
+    jobDetails.addEventListener('toggle', refreshJobs);
+    setInterval(refreshJobs, 10000);
+    jobForm.elements.id.addEventListener('change', loadJob);
+    jobForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (savingJob || !jobForm.reportValidity()) return;
+      const data = miroRunData(jobForm);
+      const selectedDays = Array.from(jobForm.querySelectorAll('[name="days"]:checked'));
+      data.days = selectedDays.map(input => Number(input.value));
+      if (!data.days.length) { notice(jobForm, 'เลือกอย่างน้อยหนึ่งวันสำหรับ MIRO Job', true); return; }
+      data.enabled = jobForm.elements.enabled.checked;
+      if (data.enabled && data.mode === 'miro_post') {
+        const profile = jobForm.elements.profile_id.selectedOptions[0].textContent;
+        const scope = describeInvoiceScope(data.row_limit);
+        if (!window.confirm(`เปิด Job เพื่อ Post เอกสารจริงอัตโนมัติใน ${profile} ${scope} เวลา ${data.time} ตามวันที่เลือกหรือไม่?\n\nเมื่อบันทึกผลครบตามที่เลือก โปรแกรมจะลบไฟล์จาก Input`)) return;
+        data.post_confirmed = true;
+      }
+      savingJob = true;
+      event.submitter.disabled = true;
+      try {
+        const saved = await api('/api/miro/schedules', jsonOptions('PUT', data));
+        showJobs(saved.jobs, saved.id);
+        notice(jobForm, data.enabled ? 'เปิด MIRO Job ตามเวลาที่เลือกแล้ว' : 'บันทึก MIRO Job แล้ว · ปิดใช้งานอยู่');
+      } catch (error) { notice(jobForm, error.message, true); }
+      finally { savingJob = false; event.submitter.disabled = false; }
+    });
+
+    disableJob.addEventListener('click', async () => {
+      if (savingJob || !jobForm.elements.id.value) return;
+      savingJob = true;
+      disableJob.disabled = true;
+      const selected = jobForm.elements.id.value;
+      try {
+        const data = await api(`/api/miro/schedules/${selected}/disable`, {method: 'POST'});
+        showJobs(data.jobs, selected);
+        notice(jobForm, 'หยุดเพิ่มงานตามเวลาแล้ว งานที่อยู่ในคิวตรวจได้จากการ์ดงาน');
+      } catch (error) { notice(jobForm, error.message, true); }
+      finally { savingJob = false; disableJob.disabled = false; }
+    });
+  }
+
   function updateQueue(queue) {
     document.getElementById('queue-title').textContent = queue.paused ? 'พักคิวอยู่' : queue.running ? 'กำลังทำงาน · รออีก ' + queue.waiting + ' tasks' : queue.waiting ? 'กำลังเตรียมงานถัดไป · รอ ' + queue.waiting + ' tasks' : 'คิวพร้อมรับงาน';
-    document.getElementById('queue-subtitle').textContent = queue.paused ? (queue.running ? 'งานปัจจุบันทำต่อ งานถัดไปรอจนกดเริ่มคิว' : 'เพิ่ม task ได้ และกดเริ่มคิวเมื่อพร้อม') : 'MM02, ME12, ME15, VK11 และ BOM ใช้คิวเดียวกัน เรียงตามลำดับที่เพิ่ม';
+    document.getElementById('queue-subtitle').textContent = queue.paused ? (queue.running ? 'งานปัจจุบันทำต่อ งานถัดไปรอจนกดเริ่มคิว' : 'เพิ่ม task ได้ และกดเริ่มคิวเมื่อพร้อม') : 'ทุกโปรแกรมใช้คิวเดียวกัน เรียงตามลำดับที่เพิ่ม';
     document.getElementById('queue-pause').hidden = queue.paused;
     document.getElementById('queue-resume').hidden = !queue.paused;
     document.getElementById('queue-dot').classList.toggle('paused', queue.paused);
@@ -462,6 +742,15 @@
         } catch (error) { showError(error); button.disabled = false; }
       });
       element.querySelector('.delete-button').addEventListener('click', () => openDeleteDialog(record));
+      element.querySelector('.miro-retry-teams').addEventListener('click', async event => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        try {
+          await api('/api/miro/tasks/' + task.id + '/teams', {method: 'POST'});
+          await refresh();
+        } catch (error) { showError(error); }
+        finally { button.disabled = false; }
+      });
     }
     record.task = task;
     const element = record.element;
@@ -469,7 +758,7 @@
     element.classList.toggle('has-errors', task.state === 'completed' && task.error > 0);
     element.querySelector('.task-number').textContent = 'Task #' + task.seq;
     element.querySelector('.task-type').textContent = formats[task.format_name];
-    const identifierLabel = task.format_name === 'info_record_flag' ? 'Info Rec.' : task.format_name === 'zpdi' ? 'Pricing Key' : ['zpl1_mfb', 'zpl3_mfb'].includes(task.format_name) ? 'MFB Key' : ['zpl1', 'zpl3'].includes(task.format_name) ? 'HPL Key' : task.format_name === 'zpd6' ? 'Reference' : 'Material';
+    const identifierLabel = task.kind === 'miro' ? 'Billing Document' : task.format_name === 'info_record_flag' ? 'Info Rec.' : task.format_name === 'zpdi' ? 'Pricing Key' : ['zpl1_mfb', 'zpl3_mfb'].includes(task.format_name) ? 'MFB Key' : ['zpl1', 'zpl3'].includes(task.format_name) ? 'HPL Key' : task.format_name === 'zpd6' ? 'Reference' : 'Material';
     element.querySelector('.row-identifier-heading').textContent = identifierLabel;
     element.querySelector('.row-columns').textContent = 'Row · ' + identifierLabel + ' · Status';
     const flagSummary = element.querySelector('.task-flag-actions');
@@ -481,7 +770,7 @@
     element.querySelector('.task-filename').textContent = task.filename;
     element.querySelector('.task-filename').id = 'task-name-' + task.id;
     element.setAttribute('aria-labelledby', 'task-name-' + task.id);
-    element.querySelector('.task-meta').textContent = 'เพิ่มเมื่อ ' + formatTime(task.created_at) + (task.row_limit ? ' · จำกัด ' + task.row_limit + ' แถว' : ' · ทั้งหมด') + (task.started_at ? ' · เริ่ม ' + formatTime(task.started_at) : '') + (task.finished_at ? ' · จบ ' + formatTime(task.finished_at) : '');
+    element.querySelector('.task-meta').textContent = 'เพิ่มเมื่อ ' + formatTime(task.created_at) + (task.row_limit ? ' · จำกัด ' + task.row_limit + (task.kind === 'miro' ? ' ใบ' : ' แถว') : ' · ทั้งหมด') + (task.schedule_name ? ' · Job ' + task.schedule_name : '') + (task.started_at ? ' · เริ่ม ' + formatTime(task.started_at) : '') + (task.finished_at ? ' · จบ ' + formatTime(task.finished_at) : '');
     element.querySelector('.task-state').textContent = stateLabels[task.state] + (task.state === 'queued' && task.queue_position ? ' · ลำดับ ' + task.queue_position : task.state === 'completed' && task.error ? ' · มีข้อผิดพลาด' : '');
     const percent = task.total > 0 ? Math.min(100, Math.round(task.processed / task.total * 100)) : 0;
     element.querySelector('.progress-text').textContent = task.processed + ' / ' + task.total + (task.kind === 'bom' ? ' กลุ่ม BOM' : ' แถว');
@@ -493,6 +782,15 @@
     const message = element.querySelector('.task-message');
     message.textContent = task.message || (task.state === 'queued' ? 'รอให้งานก่อนหน้าเสร็จ จะเริ่มให้อัตโนมัติเมื่อคิวพร้อม' : '');
     message.hidden = !message.textContent;
+    const teams = element.querySelector('.miro-teams-status');
+    teams.hidden = !task.teams_status;
+    if (!teams.hidden) {
+      teams.textContent = ({ready: 'พร้อมส่งลิงก์ผลเข้า Teams', pending: 'รอส่งเข้า Teams', sending: 'กำลังส่งเข้า Teams',
+        sent: 'Teams Workflow รับคำขอแล้ว', failed: 'ส่งเข้า Teams ไม่สำเร็จ',
+        unconfirmed: 'ตรวจแชตหรือประวัติ Workflow ก่อนส่งซ้ำ'}[task.teams_status] || '')
+        + (task.teams_status !== 'sent' && task.teams_detail ? ' · ' + task.teams_detail : '');
+    }
+    element.querySelector('.miro-retry-teams').hidden = !['ready', 'failed', 'unconfirmed'].includes(task.teams_status);
     for (const [selector, url] of [['.result-link', task.result_url], ['.log-link', task.log_url]]) {
       const link = element.querySelector(selector);
       link.hidden = !url;

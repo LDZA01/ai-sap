@@ -1225,3 +1225,43 @@ body.modal-open {
     min-width:0
   }
 }
+/* MIRO settings use the same panels and form grid as the upload tabs. */
+.miro-config > summary { cursor: pointer; font-weight: 650; }
+.miro-config[open] > summary { margin-bottom: 1rem; }
+.miro-config form + form { margin-top: 1.5rem; }
+.miro-sharepoint-field { grid-column: 1 / -1; }
+.miro-teams-status { font-size: .875rem; margin-block: .5rem; }
+.miro-config .miro-inline-choice { display: inline-flex; align-items: center; gap: .5rem; }
+.miro-inline-choice input[type="checkbox"] { width: 1rem; min-height: 0; height: 1rem; padding: 0; margin: 0; }
+.miro-job-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.miro-job-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .3rem .9rem;
+  margin: 1rem 0 0;
+  min-width: 0;
+  padding: .45rem .8rem .7rem;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #f8fafc;
+}
+.miro-job-days legend { padding: 0 .35rem; font-size: 12px; font-weight: 600; }
+.miro-job-days label { min-height: 2rem; }
+#miro-job-table { margin-top: 1.15rem; border: 1px solid var(--line); border-radius: 10px; }
+#miro-job-table table { min-width: 660px; font-size: 13px; }
+#miro-job-table th { padding: 10px 14px; font-size: 12px; }
+#miro-job-table td { padding: 12px 14px; min-width: 0; white-space: normal; vertical-align: middle; }
+#miro-job-table th:first-child, #miro-job-table td:first-child { width: 29%; min-width: 165px; }
+#miro-job-table th:nth-child(2) { width: 22%; }
+#miro-job-table th:nth-child(3) { width: 20%; }
+#miro-job-table th:last-child { width: 5.5rem; }
+#miro-job-table tbody tr:hover { background: #f8fafc; }
+.miro-job-primary { display: block; font-weight: 650; }
+.miro-job-detail { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; }
+.miro-job-edit.button { min-height: 36px; padding: 6px 10px; white-space: nowrap; }
+@media (max-width: 1000px) {
+  .miro-job-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 550px) {
+  .miro-job-grid { grid-template-columns: 1fr; }
+}

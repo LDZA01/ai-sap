@@ -6,6 +6,7 @@ import shutil
 import tempfile
 from contextlib import asynccontextmanager
 from hashlib import sha256
+from hmac import compare_digest
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -24,6 +25,8 @@ from app.info_record_flag_reader import INFO_RECORD_FLAG_FORMAT, load_info_recor
 from app.info_record_flag_actions import FlagActions
 from app.input_templates import TEMPLATES, build_logon_template, build_template, template_specs
 from app.min_max_stock_reader import MIN_MAX_STOCK_FORMAT, load_min_max_stock
+from app.miro.delivery import result_url as miro_result_url
+from app.miro.web import register_miro_routes, require_miro_origin
 from app.pricing_reader import PRICING_FORMAT, PRICING_FORMATS, load_pricing
 from app.task_queue import TaskQueue
 from app.task_store import DETAIL_PAGE_SIZE
@@ -78,10 +81,16 @@ def _validate_inputs(kind, config_path, source_path, format_name="paper", row_li
     return len(groups)
 
 
-def _public_task(task):
+def _public_task(task, store=None):
     data = {key: value for key, value in task.items() if key not in {"output_name", "log_name"}}
     data["result_url"] = f"/api/tasks/{task['id']}/download/result" if task["output_name"] else None
     data["log_url"] = f"/api/tasks/{task['id']}/download/log" if task["log_name"] else None
+    if task['kind'] == 'miro' and store is not None and (job := store.miro_job(task['id'])):
+        if job['result_sha256'] and data['result_url']:
+            data['result_url'] = miro_result_url(task['id'], job['share_key'])
+        data['teams_status'] = job['delivery_status']
+        data['teams_detail'] = job['delivery_detail']
+        data['schedule_name'] = job['intent'].get('schedule_name')
     return data
 
 
@@ -104,13 +113,14 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
         name: sha256((BASE_DIR / "static" / name).read_bytes()).hexdigest()[:16]
         for name in ("style.css", "tasks.js")
     }
+    register_miro_routes(application, service, _public_task)
 
     @application.get("/", response_class=HTMLResponse)
     async def index(request: Request):
         return templates.TemplateResponse(
             request=request, name="index.html",
             context={"asset_versions": asset_versions, "input_templates": template_specs()},
-            headers={"Cache-Control": "no-store"},
+            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
         )
 
     @application.get("/api/templates/{format_name}")
@@ -229,10 +239,10 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
             raise HTTPException(422, str(exc)) from exc
 
     @application.get("/api/tasks")
-    async def tasks(kind: Literal["mm02", "bom", "pricing"] = "mm02", before: int | None = None,
+    async def tasks(kind: Literal["mm02", "bom", "pricing", "miro"] = "mm02", before: int | None = None,
                     limit: int = Query(20, ge=1, le=100)):
         snapshot = await asyncio.to_thread(service.store.snapshot, kind, before, limit)
-        snapshot["tasks"] = [_public_task(task) for task in snapshot["tasks"]]
+        snapshot["tasks"] = [_public_task(task, service.store) for task in snapshot["tasks"]]
         snapshot["deleted_ids"] = list(service.deleted_ids)
         return snapshot
 
@@ -244,7 +254,7 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
 
     @application.get("/api/tasks/{task_id}")
     async def task(task_id: str):
-        return _public_task(require_task(task_id))
+        return _public_task(require_task(task_id), service.store)
 
     @application.get("/api/tasks/{task_id}/rows")
     async def rows(task_id: str, before: int | None = Query(None, ge=1),
@@ -271,17 +281,19 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
         return await asyncio.to_thread(load_page)
 
     @application.post("/api/tasks/{task_id}/stop")
-    async def stop(task_id: str):
-        require_task(task_id)
-        return {"task": _public_task(await asyncio.to_thread(service.stop, task_id))}
+    async def stop(task_id: str, request: Request):
+        if require_task(task_id)['kind'] == 'miro':
+            require_miro_origin(request)
+        return {"task": _public_task(await asyncio.to_thread(service.stop, task_id), service.store)}
 
     @application.post("/characteristic/stop")
-    async def stop_legacy(job_id: str = Form(...)):
-        return await stop(job_id)
+    async def stop_legacy(request: Request, job_id: str = Form(...)):
+        return await stop(job_id, request)
 
     @application.delete("/api/tasks/{task_id}")
-    async def delete(task_id: str):
-        require_task(task_id)
+    async def delete(task_id: str, request: Request):
+        if require_task(task_id)['kind'] == 'miro':
+            require_miro_origin(request)
         try:
             await asyncio.to_thread(service.delete, task_id)
         except PermissionError as exc:
@@ -301,7 +313,7 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
         return {"ok": True}
 
     @application.get("/api/tasks/{task_id}/download/{artifact}")
-    async def download_task(task_id: str, artifact: Literal["result", "log"]):
+    async def download_task(task_id: str, artifact: Literal["result", "log"], key: str | None = None):
         task = require_task(task_id)
         name = task["output_name" if artifact == "result" else "log_name"]
         if not name:
@@ -310,6 +322,18 @@ def create_app(base_dir: Path = BASE_DIR, queue: TaskQueue | None = None):
         path = (directory / name).resolve()
         if not path.is_relative_to(directory) or not path.is_file():
             raise HTTPException(404, "ไม่พบไฟล์ผล")
+        if task['kind'] == 'miro' and artifact == 'result':
+            job = service.store.miro_job(task_id)
+            if key is not None and not (job and job['result_sha256'] and key.isascii()
+                                        and compare_digest(job['share_key'], key)):
+                raise HTTPException(403, 'ลิงก์ดาวน์โหลด MIRO ไม่ถูกต้อง')
+            if job and job['result_sha256']:
+                content = await asyncio.to_thread(path.read_bytes)
+                if sha256(content).hexdigest() != job['result_sha256']:
+                    raise HTTPException(409, 'ไฟล์ผล MIRO เปลี่ยนหลังจากบันทึกงาน')
+                return Response(content, media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                                headers={'Content-Disposition': 'attachment; filename="STOInvoice.xlsx"',
+                                         'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'})
         filename = f"{Path(task['filename']).stem[:120]}_{task_id[:8]}_result.xlsx" if artifact == "result" else f"task_{task_id[:8]}.log"
         return FileResponse(path, filename=filename)
 

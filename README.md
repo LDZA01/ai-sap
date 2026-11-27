@@ -673,6 +673,38 @@ error, failed reset, pending dialog after Save or missing save confirmation halt
 and pauses the queue. Stop requests finish the current Material before stopping, preserving
 partial results. SQLite schema, existing readers/runners and dependencies are unchanged.
 
+### Incoming Invoice (MIRO)
+
+Open **Incoming Invoice (MIRO)** in the same SAP Task Console as the other tasks.
+In **MIRO Config**, save the Input and Destination folders, the Teams Workflows
+Webhook, and the SAP Profiles. A stored SAP password belongs to the Windows
+account running the Worker. Keep the OneDrive Input folder available on that PC.
+
+Select the profile, **Simulate** or **Post**, and the invoice limit, then add the
+task to the shared queue. A queued task uses the input version it saw on submit.
+Each run keeps its own `snapshot.xlsx` and `STOInvoice.xlsx` in the Destination
+folder. A completed Post removes the matching input after saving the selected
+outcomes and closing its SAP session. Simulate retains the input. The task card
+and Teams use the same download path. The Teams link uses the console address
+used to add the task or save the scheduled job. Set `SAP_CONSOLE_PUBLIC_ORIGIN`
+if recipients use a different address to reach the console.
+
+In **MIRO Jobs**, save the days and time (Bangkok time), profile, mode, and invoice
+limit, then enable the job. Scheduled jobs use an SAP Profile with credentials in
+Windows Credential Manager and join the same queue as manual jobs. Keep SAP Task
+Console running. A scheduled occurrence is queued once and retries for up to 15
+minutes while the input is unavailable. The job list shows the latest status and
+task number. Disabling a job stops future admissions. Queued tasks can be cancelled
+from their cards.
+
+Before switching live MIRO work from the standalone Test console, stop that
+Worker and import its posting history into the new console while its queue is
+stopped. The import retains both confirmed and uncertain Post attempts:
+
+```powershell
+python -m app.miro 'D:\ChatGPT\RPA\SAP\.local-qas-open\data\tasks.sqlite3'
+```
+
 ### Storage
 
 `data/tasks.sqlite3` stores indexed task metadata and **all row outcomes until the task is
@@ -681,8 +713,9 @@ than creating duplicates. Excel workbooks and raw logs are stored separately und
 `data/tasks/<task_id>/`; they are not copied into SQLite. Full results remain in the output
 Excel file. Cards load history in pages and row details on demand, up to 200 records per
 page. Row navigation uses indexed row-number cursors; this page size does not limit storage.
-Existing databases are used without a migration. Older outcomes already pruned by the
-previous version remain available only in the output Excel files.
+Existing databases are upgraded in place to include MIRO, preserving queue order,
+existing task IDs, and row history. Older outcomes already pruned by a previous
+version remain available in the output Excel files.
 
 SQLite uses WAL, short transactions, foreign keys, incremental vacuum and a WAL checkpoint
 threshold. Deleting a finished task removes only that task's directory and database records,
